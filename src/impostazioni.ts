@@ -112,11 +112,24 @@ export function leggiImpostazioni(): Impostazioni {
  * iniziale, aggiorna la cache in modo sincrono (nessun aggiornamento perso fra
  * chiamate ravvicinate) e serializza le scritture; l'errore di scrittura è
  * propagato al chiamante.
+ *
+ * Con più finestre (processi) aperte, ogni scrittura riparte dal file su disco e
+ * vi applica solo la `modifica`: così non cancella i campi cambiati da un'altra finestra.
  */
 export async function salvaImpostazioni(modifica: Partial<Impostazioni>): Promise<void> {
   await caricaImpostazioni();
   correnti = { ...correnti, ...modifica };
-  const istantanea = { ...correnti };
-  coda = coda.catch(() => {}).then(() => invoke("salva_impostazioni", { impostazioni: istantanea }));
+  const ripiego = { ...correnti };
+  coda = coda
+    .catch(() => {})
+    .then(async () => {
+      let base: Impostazioni = ripiego;
+      try {
+        base = { ...ripiego, ...(await invoke<Impostazioni>("leggi_impostazioni")), ...modifica };
+      } catch {
+        // Lettura non riuscita: si scrive la copia in memoria, come prima.
+      }
+      await invoke("salva_impostazioni", { impostazioni: base });
+    });
   await coda;
 }

@@ -7,11 +7,16 @@
 //! Tutto è «best effort»: ogni errore è ignorato. Se la Jump List non si può
 //! creare, l'app parte lo stesso e la voce manca soltanto.
 //!
+//! In un pacchetto MSIX il modulo non fa nulla: l'app ha già il suo
+//! AppUserModelID (forzarne un altro può dividere il raggruppamento nella barra
+//! delle applicazioni) e il collegamento all'exe nel pacchetto non è garantito.
+//!
 //! Il modulo esiste solo su Windows (`#[cfg(windows)]` in `lib.rs`).
 
 use windows::core::{Interface, HSTRING};
-use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, E_FAIL};
 use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Com::StructuredStorage::{
     PropVariantChangeType, PROPVARIANT, PVCHF_DEFAULT,
 };
@@ -39,8 +44,12 @@ const TITOLO: &str = "Nuova finestra";
 /// deve essere impostato prima che compaia la prima finestra. L'ID si imposta
 /// in modo sincrono; la Jump List si crea in un thread breve a parte, per non
 /// toccare l'apartment COM del thread principale (usato da WebView2).
-/// Ogni errore è ignorato.
+/// Ogni errore è ignorato. Se il processo gira in un pacchetto MSIX (o non si
+/// può escludere), esce subito: niente ID e niente Jump List.
 pub fn imposta() {
+    if !fuori_da_pacchetto() {
+        return;
+    }
     // SAFETY: chiamata Win32 con un puntatore a stringa valido per tutta la
     // durata della chiamata (`HSTRING` vive fino a fine istruzione).
     let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_ID)) };
@@ -48,6 +57,20 @@ pub fn imposta() {
     let _ = std::thread::Builder::new()
         .name("jumplist".into())
         .spawn(nel_thread);
+}
+
+/// `true` solo se il processo sicuramente NON gira in un pacchetto MSIX.
+///
+/// Con lunghezza 0 e buffer nullo, `GetCurrentPackageFullName` restituisce
+/// `APPMODEL_ERROR_NO_PACKAGE` fuori da un pacchetto; dentro un pacchetto
+/// restituisce un altro codice (di norma `ERROR_INSUFFICIENT_BUFFER`). Ogni
+/// esito diverso da `APPMODEL_ERROR_NO_PACKAGE` vale «pacchettizzato».
+fn fuori_da_pacchetto() -> bool {
+    let mut lunghezza = 0u32;
+    // SAFETY: `lunghezza` è un `u32` valido per tutta la chiamata; il buffer è
+    // nullo e la lunghezza 0, quindi la funzione non scrive nel buffer.
+    let esito = unsafe { GetCurrentPackageFullName(&mut lunghezza, None) };
+    esito == APPMODEL_ERROR_NO_PACKAGE
 }
 
 /// Corpo del thread: COM proprio, creazione della lista, rilascio COM.

@@ -13,6 +13,7 @@
  * un `pointerdown` esterno. Nessuno stile inline se non `element.style` per la posizione
  * (CSP di produzione, B-005).
  */
+import { invoke } from "@tauri-apps/api/core";
 import { leggiImpostazioni } from "./impostazioni";
 import { crea } from "./menu-aspetto";
 import { cartellaVoce, eSorgente, nomeVoce } from "./recenti";
@@ -20,7 +21,7 @@ import { focusEsceDalMenu, navigaIndice, type DestinazioneFocus } from "./stile"
 
 /** API del menu. */
 export interface MenuRecenti {
-  apri(): void;
+  apri(): Promise<void>;
   chiudi(): void;
   aperto(): boolean;
 }
@@ -44,9 +45,11 @@ export function creaMenuRecenti(
     return Array.from(pannello.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])'));
   }
 
-  /** Ricostruisce le voci dall'elenco salvato. */
-  function riempi(): void {
-    const recenti = leggiImpostazioni().recenti;
+  /**
+   * Ricostruisce le voci dall'elenco `recenti`. `tipi` (uno per voce: «file», «cartella»,
+   * «nessuno») viene dal disco; se manca, il tipo si deduce dall'estensione.
+   */
+  function riempi(recenti: string[], tipi: string[] | null): void {
     if (recenti.length === 0) {
       const vuoto = crea("div", "mr-vuoto", "Nessun documento recente");
       vuoto.setAttribute("role", "menuitem");
@@ -55,15 +58,16 @@ export function creaMenuRecenti(
       return;
     }
     pannello.replaceChildren(
-      ...recenti.map((percorso) => {
+      ...recenti.map((percorso, i) => {
         const voce = crea("div", "mr-voce");
         voce.setAttribute("role", "menuitem");
         voce.tabIndex = -1;
         voce.dataset.percorso = percorso;
         voce.title = percorso;
         const nome = crea("span", "mr-nome", nomeVoce(percorso));
-        if (!eSorgente(percorso)) {
-          nome.append(crea("span", "mr-tipo", "cartella"));
+        const tipo = tipi?.[i] ?? (eSorgente(percorso) ? "file" : "cartella");
+        if (tipo !== "file") {
+          nome.append(crea("span", "mr-tipo", tipo === "nessuno" ? "non trovato" : "cartella"));
         }
         voce.append(nome, crea("span", "mr-cartella", cartellaVoce(percorso)));
         return voce;
@@ -91,11 +95,35 @@ export function creaMenuRecenti(
     (lista[i] ?? pannello).focus();
   }
 
-  function apri(): void {
+  /** Elenco e tipi letti dal disco (un'altra finestra può aver cambiato l'elenco). Senza disco: copia in memoria. */
+  async function leggiVoci(): Promise<{ recenti: string[]; tipi: string[] | null }> {
+    let recenti = leggiImpostazioni().recenti;
+    try {
+      recenti = (await invoke<{ recenti?: string[] }>("leggi_impostazioni")).recenti ?? recenti;
+      return { recenti, tipi: await invoke<string[]>("tipi_percorsi", { percorsi: recenti }) };
+    } catch {
+      return { recenti, tipi: null };
+    }
+  }
+
+  /** Il menu si apre dopo la lettura dal disco; chiamate ravvicinate non lo aprono due volte. */
+  let apertura = false;
+
+  async function apri(): Promise<void> {
+    if (aperto() || apertura) {
+      return;
+    }
+    apertura = true;
+    let dati: { recenti: string[]; tipi: string[] | null };
+    try {
+      dati = await leggiVoci();
+    } finally {
+      apertura = false;
+    }
     if (aperto()) {
       return;
     }
-    riempi();
+    riempi(dati.recenti, dati.tipi);
     pannello.hidden = false;
     bottone.setAttribute("aria-expanded", "true");
     posiziona();
@@ -182,11 +210,11 @@ export function creaMenuRecenti(
   });
 
   // Il pulsante alterna (Freccia giù lo apre); un clic fuori dal popover lo chiude senza rubare il focus.
-  bottone.addEventListener("click", () => (aperto() ? chiudi() : apri()));
+  bottone.addEventListener("click", () => (aperto() ? chiudi() : void apri()));
   bottone.addEventListener("keydown", (ev) => {
     if (ev.key === "ArrowDown" && !aperto()) {
       ev.preventDefault();
-      apri();
+      void apri();
     }
   });
   document.addEventListener(

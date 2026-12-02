@@ -544,7 +544,13 @@ export function creaGestoreFile(
   /** Mette `percorso` in testa ai documenti recenti. Un errore di scrittura non disturba l'apertura. */
   function ricordaRecente(percorso: string): void {
     void caricaImpostazioni()
-      .then(() => salvaImpostazioni({ recenti: aggiungiRecente(leggiImpostazioni().recenti, percorso) }))
+      .then(async () => {
+        // L'elenco si rilegge dal disco: un'altra finestra può averlo già cambiato.
+        const elenco = await invoke<{ recenti?: string[] }>("leggi_impostazioni")
+          .then((d) => d.recenti ?? [])
+          .catch(() => leggiImpostazioni().recenti);
+        await salvaImpostazioni({ recenti: aggiungiRecente(elenco, percorso) });
+      })
       .catch((): void => undefined);
   }
 
@@ -611,11 +617,20 @@ export function creaGestoreFile(
     }
     aperturaTrascinata = true;
     try {
-      if (eSorgente(trascinato)) {
-        await apriPercorso(trascinato);
-      } else {
+      // Il tipo si legge dal disco, non dall'estensione: prima di chiedere «salvare?»
+      // si sa già se il percorso si può aprire.
+      const [tipo] = await invoke<string[]>("tipi_percorsi", { percorsi: [trascinato] });
+      if (tipo === "cartella") {
         await apriCartellaPercorso(trascinato);
+      } else if (tipo === "file" && eSorgente(trascinato)) {
+        await apriPercorso(trascinato);
+      } else if (tipo === "file") {
+        onErrore("Si possono aprire solo file .typ e .md, o cartelle-progetto.");
+      } else {
+        onErrore("Il file o la cartella non esiste più.");
       }
+    } catch (e) {
+      onErrore(e);
     } finally {
       aperturaTrascinata = false;
     }

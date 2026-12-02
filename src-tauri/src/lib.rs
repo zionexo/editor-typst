@@ -225,6 +225,39 @@ async fn leggi_file(
     .map_err(|e| format!("Lettura del file interrotta: {e}"))?
 }
 
+/// Tipo di un percorso sul disco: `"file"`, `"cartella"` o `"nessuno"`.
+///
+/// Usa `std::fs::metadata`, che segue i collegamenti simbolici. `"nessuno"` se
+/// il percorso non esiste, non è leggibile o non è né file né cartella.
+fn tipo_percorso(percorso: &Path) -> &'static str {
+    match std::fs::metadata(percorso) {
+        Ok(m) if m.is_dir() => "cartella",
+        Ok(m) if m.is_file() => "file",
+        _ => "nessuno",
+    }
+}
+
+/// Per ogni percorso restituisce, nello stesso ordine, `"file"`, `"cartella"`
+/// o `"nessuno"` (vedi [`tipo_percorso`]).
+///
+/// Il frontend lo usa per decidere se aprire un percorso come file o come
+/// cartella-progetto guardando il disco, non l'estensione. Non legge il
+/// contenuto dei file.
+///
+/// # Errori
+/// `Err(String)` solo se il task viene interrotto.
+#[tauri::command]
+async fn tipi_percorsi(percorsi: Vec<String>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        percorsi
+            .iter()
+            .map(|p| tipo_percorso(Path::new(p)).to_string())
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("Controllo dei percorsi interrotto: {e}"))
+}
+
 /// Scrive un contenuto testuale su un file del disco.
 ///
 /// Usato dal frontend dopo che l'utente ha scelto la destinazione tramite il
@@ -1688,6 +1721,7 @@ pub fn run() {
             svg_pagina,
             apri_file,
             leggi_file,
+            tipi_percorsi,
             apri_cartella,
             apri_file_progetto,
             indice_documento,
