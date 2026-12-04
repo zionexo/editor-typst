@@ -48,9 +48,10 @@ All'avvio trovi un documento di esempio. Modificalo e guarda l'anteprima cambiar
 - **Anteprima** (a destra): il documento impaginato, pagina per pagina.
 - **Riquadro errori** (sotto l'editor): gli errori e gli avvisi del compilatore, ognuno con
   la sua posizione. Un clic porta il cursore sul punto.
-- **Pallino di salvataggio**: verde = salvato, ambra = modifiche non salvate, rosso =
-  errore di scrittura (le tre condizioni hanno anche forme diverse, per chi non distingue i
-  colori).
+- **Pallino di salvataggio**: verde (cerchio pieno) = salvato, ambra (anello con punto) =
+  salvataggio in corso, rosso (rombo) = modifiche non salvate, rosso (triangolo) = salvataggio
+  non riuscito, anello grigio = nuovo documento ancora vuoto. Ogni stato ha una forma diversa,
+  per chi non distingue i colori, e un nome letto dai lettori di schermo.
 - **Palette comandi** (`Ctrl+P`): scrivi per cercare qualsiasi comando, incluse le
   esportazioni e i cambi di tema.
 - **Cerca nel documento** (pulsante **Cerca** nella barra, o `Ctrl+F`): apre in alto
@@ -387,7 +388,7 @@ mano.
   alla prima volta; verifica la connessione a Internet e riprova con *Compila*.
 - **«cannot reference heading/equation without numbering»**: un titolo o un'equazione si
   citano solo se numerati; vedi 6.3.
-- **Il salvataggio fallisce (pallino rosso)**: controlla i permessi della cartella e che il
+- **Il salvataggio fallisce (triangolo rosso)**: controlla i permessi della cartella e che il
   file non sia aperto in un altro programma.
 - **Segnalare un problema**: apri una segnalazione sulla pagina del repository con i passi
   per riprodurlo e, se possibile, il documento che lo causa.

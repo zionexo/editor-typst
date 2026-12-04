@@ -14,8 +14,16 @@
 //!
 //! # Ordine delle scritture
 //! Prima lo snapshot (creato con `create_new` sul nome definitivo: due scrittori
-//! non si sovrascrivono mai), poi la rotazione: un crash a metà lascia al più
-//! una versione in più, mai una in meno del previsto.
+//! non si sovrascrivono mai), poi l'ordine di creazione in `meta.json`, poi la
+//! rotazione: un crash a metà lascia al più una versione in più, mai una in meno
+//! del previsto.
+//!
+//! # Ordine delle versioni
+//! «Più recente» e «più vecchia» seguono l'ordine di creazione salvato in
+//! `meta.json` (campo `ordine`), non la data nel nome: l'orologio di sistema può
+//! tornare indietro (B9). Gli snapshot assenti dall'ordine (cronologie scritte
+//! da versioni precedenti, fusioni, crash fra snapshot e meta) contano come i
+//! più vecchi, ordinati per data nel nome.
 //!
 //! Il modulo è puro (nessuna dipendenza da Tauri/UI): l'istante corrente è
 //! passato dal chiamante, così i test controllano il tempo.
@@ -160,6 +168,11 @@ struct Meta {
     percorso: String,
     /// Percorsi precedenti, se il file è stato rinominato/spostato (D-014).
     percorsi_precedenti: Vec<String>,
+    /// Id degli snapshot in ordine di creazione (dal più vecchio), al massimo
+    /// `max_versioni`. Decide «più recente» e «più vecchia» al posto della data
+    /// nel nome, che segue l'orologio di sistema e può tornare indietro (B9).
+    /// Campo additivo: un `meta.json` senza il campo resta valido (ordine per nome).
+    ordine: Vec<String>,
 }
 
 /// Una versione conservata, come mostrata nell'elenco della cronologia.
@@ -285,7 +298,7 @@ impl Cronologia {
         std::fs::create_dir_all(&libera)?;
         let meta = Meta {
             percorso: percorso_stabile(percorso).to_string_lossy().into_owned(),
-            percorsi_precedenti: Vec::new(),
+            ..Meta::default()
         };
         scrivi_meta(&libera, &meta)?;
         Ok(libera)
@@ -335,7 +348,10 @@ impl Cronologia {
             }
             let minimo = intervallo_minimo.and_then(|d| chrono::Duration::from_std(d).ok());
             if let (Some(min), Some(t)) = (minimo, tempo_da_nome(&ultima.id)) {
-                if ora.signed_duration_since(t) < min {
+                // Una data futura (orologio tornato indietro) vale «intervallo
+                // scaduto»: altrimenti l'autosave non registra più nulla fino a
+                // quella data (B10).
+                if t <= ora && ora.signed_duration_since(t) < min {
                     return Ok(EsitoRegistra::Saltata);
                 }
             }
@@ -368,7 +384,26 @@ impl Cronologia {
             }
         }
 
-        let eliminate = ruota(cartella, max_versioni.max(1));
+        // Ordine di creazione nel meta PRIMA della rotazione: senza, lo snapshot
+        // nuovo potrebbe avere il nome «più vecchio» ed essere eliminato (B9).
+        // Se il meta non si scrive, si esce senza ruotare: una versione in più,
+        // mai una in meno. L'esito resta `Creata` perché lo snapshot è su disco
+        // (`riconosci_disco` blocca il salvataggio solo se la versione manca).
+        // Meta illeggibile: non lo si riscrive (perderebbe il percorso) e la
+        // rotazione resta per nome.
+        let max = max_versioni.max(1);
+        if let Some(mut meta) = leggi_meta(cartella) {
+            let mut ordine: Vec<String> = esistenti.into_iter().rev().map(|v| v.id).collect();
+            ordine.push(id.clone());
+            let fuori = ordine.len().saturating_sub(max);
+            ordine.drain(..fuori);
+            meta.ordine = ordine;
+            if let Err(e) = scrivi_meta(cartella, &meta) {
+                eprintln!("Ordine della cronologia non aggiornato, rotazione rinviata: {e}");
+                return Ok(EsitoRegistra::Creata { id, eliminate: 0 });
+            }
+        }
+        let eliminate = ruota(cartella, max);
         Ok(EsitoRegistra::Creata { id, eliminate })
     }
 
@@ -453,6 +488,9 @@ impl Cronologia {
                 }
                 meta_a.percorso = meta.percorso;
                 togli_percorso_attuale(&mut meta_a);
+                // Le due cronologie non hanno un ordine di creazione comune (e i
+                // nomi spostati possono cambiare): dopo la fusione vale la data nel nome.
+                meta_a.ordine.clear();
                 for versione in elenca_cartella(&da) {
                     sposta_snapshot(&da, &a, &versione.id)?;
                 }
@@ -510,8 +548,18 @@ fn elenca_cartella(cartella: &Path) -> Vec<Versione> {
             Some((t, progressivo_da_nome(&nome), versione))
         })
         .collect();
-    // Dal più recente: prima il tempo, poi il progressivo dello stesso secondo.
-    versioni.sort_by_key(|v| std::cmp::Reverse((v.0, v.1)));
+    // Dal più recente. Prima l'ordine di creazione del meta (B9): gli snapshot
+    // che vi compaiono sono più recenti di quelli assenti (cronologie scritte
+    // da versioni precedenti, fusioni). Poi il tempo nel nome e il progressivo
+    // dello stesso secondo.
+    let ordine = leggi_meta(cartella).map(|m| m.ordine).unwrap_or_default();
+    let posizione: std::collections::HashMap<&str, usize> = ordine
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
+    versioni
+        .sort_by_key(|v| std::cmp::Reverse((posizione.get(v.2.id.as_str()).copied(), v.0, v.1)));
     versioni.into_iter().map(|(_, _, v)| v).collect()
 }
 

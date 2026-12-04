@@ -5,11 +5,12 @@
  * Stati (forma diversa per ciascuno, oltre al colore):
  * - `salvato`     verde, cerchio pieno;
  * - `in-corso`    ambra, cerchio con anello e punto (scrittura su disco in volo);
- * - `non-salvato` rosso, rombo (modifiche non salvate, o ultima scrittura fallita);
+ * - `non-salvato` rosso, rombo (modifiche non salvate);
+ * - `errore`      rosso, triangolo (ultima scrittura fallita: le modifiche restano non salvate);
  * - `nuovo`       neutro, anello vuoto (documento senza file e senza modifiche).
  */
 
-export type StatoSalvataggio = "salvato" | "in-corso" | "non-salvato" | "nuovo";
+export type StatoSalvataggio = "salvato" | "in-corso" | "non-salvato" | "errore" | "nuovo";
 
 /** Ingressi della funzione di stato. */
 export interface IngressiSalvataggio {
@@ -25,14 +26,15 @@ export interface IngressiSalvataggio {
 
 /**
  * Stato del pallino. Precedenza: scrittura in volo (ambra, anche dopo un errore: è un nuovo
- * tentativo) > errore > modificato > documento senza file ancora intatto (neutro) > salvato.
+ * tentativo) > errore (stato proprio, D5) > modificato > documento senza file ancora intatto (neutro) > salvato.
  *
  * Regola per il documento senza file: neutro finché è intatto (appena creato, vuoto); appena
  * ha modifiche è rosso, perché chiudere l'app le perderebbe.
  */
 export function statoSalvataggio(i: IngressiSalvataggio): StatoSalvataggio {
   if (i.inSalvataggio) return "in-corso";
-  if (i.errore || i.modificato) return "non-salvato";
+  if (i.errore) return "errore";
+  if (i.modificato) return "non-salvato";
   if (!i.haPercorso) return "nuovo";
   return "salvato";
 }
@@ -46,6 +48,8 @@ export function titoloSalvataggio(s: StatoSalvataggio): string {
       return "Salvataggio in corso";
     case "non-salvato":
       return "Modifiche non salvate";
+    case "errore":
+      return "Salvataggio non riuscito: modifiche non salvate";
     case "nuovo":
       return "Nuovo documento, non ancora salvato";
   }
@@ -91,12 +95,46 @@ export function avanza(
 }
 
 /**
- * `true` se mostrare `dopo` merita un annuncio vocale: solo gli esiti (salvato / non salvato),
- * e solo se differiscono dall'ULTIMO ANNUNCIATO (`null` = nessuno ancora, il primo disegno
- * non si annuncia). Così l'ambra transitoria e i cicli autosave durante la digitazione
- * (non salvato, ambra, non salvato) non producono raffiche.
+ * `true` se mostrare `dopo` merita un annuncio vocale: solo gli esiti (salvato / non salvato /
+ * errore), e solo se differiscono dall'ULTIMO ANNUNCIATO (`null` = nessuno ancora, il primo
+ * disegno non si annuncia). Così l'ambra transitoria e i cicli autosave durante la digitazione
+ * (non salvato, ambra, non salvato; o errore, ambra, errore) non producono raffiche.
  */
 export function annunciare(ultimoAnnunciato: StatoSalvataggio | null, dopo: StatoSalvataggio): boolean {
-  if (dopo !== "salvato" && dopo !== "non-salvato") return false;
+  if (dopo !== "salvato" && dopo !== "non-salvato" && dopo !== "errore") return false;
   return ultimoAnnunciato !== dopo;
+}
+
+/** Messaggio per ciascun problema del salvataggio automatico (D5); `null` = esito senza avviso. */
+function messaggioAutosave(esito: string): string | null {
+  switch (esito) {
+    case "errore":
+      return "Salvataggio automatico non riuscito: riprova con Salva o modifica il documento.";
+    case "conflitto":
+      return (
+        "Salvataggio automatico sospeso: il file è stato modificato da un altro programma. " +
+        "Salva per scegliere quale versione tenere."
+      );
+    case "sparito":
+      return "Salvataggio automatico sospeso: il file non è più sul disco. Salva per ripristinarlo o salvarlo altrove.";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Avviso da dare dopo un salvataggio automatico con esito `esito` (`scritto`, `conflitto`,
+ * `sparito` dal comando `salva_file`, oppure `errore`). `ultimo` è il problema già avvisato
+ * (`null` = nessuno). Un avviso solo finché lo stesso problema si ripete (ogni battuta e ogni
+ * blur rilanciano l'autosave); una scrittura riuscita azzera la memoria. Un altro esito
+ * (es. `scartato`) non avvisa e non cambia la memoria.
+ */
+export function avvisoAutosave(
+  esito: string,
+  ultimo: string | null,
+): { messaggio: string | null; ultimo: string | null } {
+  if (esito === "scritto") return { messaggio: null, ultimo: null };
+  const messaggio = messaggioAutosave(esito);
+  if (messaggio === null || esito === ultimo) return { messaggio: null, ultimo };
+  return { messaggio, ultimo: esito };
 }

@@ -146,7 +146,8 @@
       }
       /* Pallino di salvataggio: stato in forma (non solo colore) e in parole (aria-label/title).
          verde = salvato (cerchio pieno), ambra = scrittura in corso (anello con punto),
-         rosso = modifiche non salvate (rombo), neutro = nuovo documento (anello vuoto).
+         rosso = modifiche non salvate (rombo), rosso = salvataggio non riuscito (triangolo),
+         neutro = nuovo documento (anello vuoto).
          Nessuna animazione: nulla da disattivare con prefers-reduced-motion. */
       #pallino-salvataggio {
         flex: none;
@@ -168,6 +169,11 @@
         border-radius: 1px;
         background: var(--errore);
         transform: rotate(45deg);
+      }
+      #pallino-salvataggio[data-stato="errore"] {
+        border-radius: 0;
+        background: var(--errore);
+        clip-path: polygon(50% 0, 100% 100%, 0 100%);
       }
       #pallino-salvataggio[data-stato="nuovo"] { border: 2px solid var(--controllo); }
       @media (forced-colors: active) {
@@ -600,7 +606,7 @@
         <div id="barra-documento">
           <div id="linea-file">
             <span id="file-corrente"><span id="pallino-salvataggio"></span><span id="nome-file" aria-live="polite"></span><span id="annuncio-salvataggio" class="visually-hidden" aria-live="polite"></span></span>
-            <span id="stato" style="font-size:0.8rem;color:var(--testo-tenue);" aria-live="polite"></span>
+            <span id="stato" style="font-size:0.8rem;color:var(--testo-tenue);"></span><span id="annuncio-stato" class="visually-hidden" aria-live="polite"></span>
           </div>
           <div id="barra-formattazione" role="toolbar" aria-label="Formattazione">
             <button data-comando="grassetto" title="Grassetto" style="font-weight:bold">B</button>

@@ -281,6 +281,9 @@ impl Impostazioni {
     /// ripiego al default se manca o ha il tipo sbagliato. Il risultato è
     /// normalizzato.
     fn da_json(testo: &str) -> Self {
+        // BOM UTF-8 (Blocco note vecchio, PowerShell 5.1): `serde_json` lo
+        // rifiuta e si tornerebbe ai predefiniti. Come in `modelli.rs`.
+        let testo = testo.strip_prefix('\u{feff}').unwrap_or(testo);
         let Ok(serde_json::Value::Object(mappa)) = serde_json::from_str(testo) else {
             return Self::default();
         };
@@ -415,7 +418,9 @@ fn carica_snippet_da(percorso: &Path) -> Vec<Snippet> {
     // malformato (campo mancante/tipo sbagliato) viene scartato senza far
     // fallire l'intero file, a differenza del precedente
     // `from_str::<Vec<Snippet>>` tutto-o-niente.
-    let Ok(grezzo) = serde_json::from_str::<Vec<serde_json::Value>>(&testo) else {
+    // BOM UTF-8 tolto prima del parsing, come in `Impostazioni::da_json`.
+    let testo = testo.strip_prefix('\u{feff}').unwrap_or(&testo);
+    let Ok(grezzo) = serde_json::from_str::<Vec<serde_json::Value>>(testo) else {
         return predefiniti();
     };
 

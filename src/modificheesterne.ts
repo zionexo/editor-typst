@@ -167,6 +167,22 @@ export function stessoPercorso(
   return confrontaPercorsi(a, b, windows) === "uguale";
 }
 
+/**
+ * Dopo «Salva con nome» il World va riagganciato alla cartella del nuovo file (D2): senza
+ * questo `#image`/`#include` relativi si risolvono dalla cartella vecchia o da nessuna.
+ * Serve solo se la scrittura è riuscita, il documento è ancora quello appena salvato
+ * (`attuale` è la destinazione) e il percorso è nuovo rispetto a `prima`.
+ */
+export function serveRiaggancio(
+  esito: string | null,
+  attuale: string | null,
+  destinazione: string,
+  prima: string | null,
+  windows: boolean = rilevaWindows(),
+): boolean {
+  return esito === "scritto" && attuale === destinazione && !stessoPercorso(destinazione, prima, windows);
+}
+
 /** Cosa fare dopo `ripristina_documento_sparito`. */
 export type AzioneDopoSparito = "ripristinato" | "ricomparso" | "ignora" | "non-ripristinato";
 

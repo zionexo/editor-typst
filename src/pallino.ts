@@ -2,7 +2,7 @@
  * pallino.ts — Pallino di salvataggio accanto al nome del file (solo DOM; la logica pura è in
  * `salvataggio.ts`). Lo stato è su `data-stato`: il CSS dà a ciascuno una forma diversa, oltre
  * al colore. Il nome accessibile (`aria-label`) e il `title` ripetono lo stato in parole; gli
- * esiti significativi (salvato / non salvato) sono annunciati una volta sola nella regione
+ * esiti significativi (salvato / non salvato / errore) sono annunciati una volta sola nella regione
  * `aria-live="polite"` dedicata.
  */
 import {
@@ -54,8 +54,9 @@ export function creaPallino(elemento: HTMLElement, annuncio: HTMLElement): Palli
     elemento.setAttribute("aria-label", titolo);
     elemento.title = titolo;
     if (primo) {
-      // Il primo disegno non si annuncia, ma fa da riferimento per i successivi.
-      if (stato === "salvato" || stato === "non-salvato") ultimoAnnunciato = stato;
+      // Il primo disegno non si annuncia, ma fa da riferimento per i successivi
+      // (se è un esito: `annunciare(null, …)` è vero solo per gli esiti).
+      if (annunciare(null, stato)) ultimoAnnunciato = stato;
       return;
     }
     if (annunciare(ultimoAnnunciato, stato)) {

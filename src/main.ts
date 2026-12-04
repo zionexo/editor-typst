@@ -40,6 +40,13 @@ import {
 import { caricaFirme, caricaSnippet } from "./assistenza";
 import { creaRiquadroErrori } from "./riquadro-errori";
 import { creaPallino } from "./pallino";
+import {
+  TESTO_COMPILAZIONE,
+  TESTO_IN_ATTESA,
+  annunciareStatoCompilazione,
+  attesaAvviso,
+  type Avviso,
+} from "./barrastato";
 import { riepilogoDiagnostici } from "./errori";
 import type { StatoScrittura } from "./fileops";
 import "./stili/composizione.css";
@@ -189,6 +196,57 @@ const pannelloAnteprima = elemento<HTMLDivElement>("pannello-anteprima");
 const divErrori         = elemento<HTMLDivElement>("errori");
 const spanStato         = elemento<HTMLSpanElement>("stato");
 const spanNomeFile      = elemento<HTMLSpanElement>("nome-file");
+
+// ---- Stato accanto al nome del file (D4, logica in barrastato.ts) ----
+// Un avviso del gestore file resta leggibile qualche secondo: lo stato della compilazione
+// che arriva intanto si tiene in sospeso e si scrive allo scadere.
+let avvisoStato: Avviso | null = null;
+let statoCompilazioneInSospeso: string | null = null;
+let timerAvvisoStato: ReturnType<typeof setTimeout> | null = null;
+// Ultimo testo scritto dalla compilazione e ultimo suo esito annunciato a voce.
+let ultimoStatoCompilazione: string | null = null;
+let ultimoEsitoAnnunciato: string | null = null;
+
+/** Mostra un avviso del gestore file e lo protegge dalla compilazione per `AVVISO_MIN_MS`. */
+function mostraAvviso(msg: string): void {
+  spanStato.textContent = msg;
+  avvisoStato = { testo: msg, dal: Date.now() };
+}
+
+/** Mostra lo stato della compilazione, subito o allo scadere dell'avviso ancora fresco. */
+function mostraStatoCompilazione(testo: string): void {
+  const attesa = attesaAvviso(avvisoStato, spanStato.textContent ?? "", Date.now());
+  if (attesa === null) {
+    avvisoStato = null;
+    statoCompilazioneInSospeso = null;
+    ultimoStatoCompilazione = testo;
+    spanStato.textContent = testo;
+    return;
+  }
+  statoCompilazioneInSospeso = testo;
+  if (timerAvvisoStato === null) {
+    timerAvvisoStato = setTimeout(() => {
+      timerAvvisoStato = null;
+      const inSospeso = statoCompilazioneInSospeso;
+      if (inSospeso !== null) mostraStatoCompilazione(inSospeso);
+    }, attesa);
+  }
+}
+
+// Annunci vocali: `#stato` non è una regione live (si riscrive a ogni compilazione). Ogni
+// messaggio va alla regione nascosta `#annuncio-stato`; lo stato della compilazione solo
+// quando cambia l'esito (mai «Compilazione…» a ogni battuta).
+{
+  const annuncioStato = elemento<HTMLSpanElement>("annuncio-stato");
+  new MutationObserver(() => {
+    const testo = spanStato.textContent ?? "";
+    if (testo === ultimoStatoCompilazione) {
+      if (!annunciareStatoCompilazione(testo, ultimoEsitoAnnunciato)) return;
+      ultimoEsitoAnnunciato = testo;
+    }
+    annuncioStato.textContent = testo;
+  }).observe(spanStato, { childList: true, characterData: true, subtree: true });
+}
 
 // Riquadro errori: una riga per diagnostico, cliccabile se ha una posizione nel documento.
 // `editor` è letto solo al click (è già creato).
@@ -348,9 +406,8 @@ gestoreFile = creaGestoreFile(
   mostraStatoFile,
   mostraErrori,
   onCambioTipo,
-  (msg) => {
-    spanStato.textContent = msg;
-  },
+  // Avvisi del gestore file (ricarica, rinomina, autosave…): restano leggibili (D4).
+  mostraAvviso,
   // World cambiato (apertura con testo identico, rinomina esterna): il risultato in volo
   // del documento precedente è obsoleto, quindi si invalida e si ricompila.
   () => ricompilaPerWorldCambiato(ciclo, () => avviaCompilazione()),
@@ -734,7 +791,7 @@ async function eseguiCompilazione(testo: string, tentativiBridge = 0): Promise<v
 
   // Aggiorna l'interfaccia durante la compilazione.
   btnCompila.disabled = true;
-  spanStato.textContent = "Compilazione…";
+  mostraStatoCompilazione(TESTO_COMPILAZIONE);
 
   let haErroreInfra = false;
   let erroreInfra: unknown = null;
@@ -770,7 +827,7 @@ async function eseguiCompilazione(testo: string, tentativiBridge = 0): Promise<v
       return;
     }
     mostraErrori(erroreInfra);
-    spanStato.textContent = "errore";
+    mostraStatoCompilazione("errore");
   } else if (risultato !== null && esito.applica) {
     aggiornaConRisultato(risultato, md);
     ultimoTestoCompilato = testo;
@@ -778,7 +835,7 @@ async function eseguiCompilazione(testo: string, tentativiBridge = 0): Promise<v
     // Documento sostituito durante il volo: risultato scartato. Lo stato non deve
     // restare su «Compilazione…»; la ricompilazione (sotto, o il debounce già
     // armato) lo aggiornerà.
-    spanStato.textContent = "In attesa…";
+    mostraStatoCompilazione(TESTO_IN_ATTESA);
   }
 
   // Coalescing: se è arrivata una nuova richiesta durante la compilazione (o il
@@ -829,7 +886,7 @@ function aggiornaConRisultato(r: RisultatoCompilazione, md: boolean): void {
   const riepilogo = riepilogoDiagnostici(errori.length, avvisi.length);
   if (riepilogo !== "") parti.push(riepilogo);
   if (errori.length === 0) parti.push(`${r.pagine.length} pagina/e — Pronto`);
-  spanStato.textContent = parti.join(", ");
+  mostraStatoCompilazione(parti.join(", "));
 
   // Indice del documento (F5-020): il core conserva l'ultimo valido anche se questa
   // compilazione è fallita, quindi si rilegge comunque (se il pannello è visibile).

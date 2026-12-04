@@ -54,10 +54,11 @@ import {
 import type { EsitoConversione, FormatoEsportazione, OpzioniEsportazione } from "./opzioniesporta";
 import { caricaImpostazioni, leggiImpostazioni, salvaImpostazioni } from "./impostazioni";
 import { aggiungiRecente, eSorgente } from "./recenti";
-import { avvisoTipoDopoRinomina, azioneDopoSparito, confrontaPercorsi, discoInvariato, ricaricaSuperflua, motivoNonRipristinato, stessoPercorso } from "./modificheesterne";
+import { avvisoTipoDopoRinomina, azioneDopoSparito, confrontaPercorsi, discoInvariato, ricaricaSuperflua, motivoNonRipristinato, serveRiaggancio, stessoPercorso } from "./modificheesterne";
 import { impostaTestoConRicompilazione } from "./ciclocompilazione";
+import { avvisoAutosave } from "./salvataggio";
 import type { EventoEsterno } from "./modificheesterne";
-import { applicaFineRiga, contenutoPerCronologia, normalizzaFineRiga, rilevaFineRiga } from "./finerighe";
+import { applicaFineRiga, contenutoPerCronologia, normalizzaFineRiga, rilevaBom, rilevaFineRiga } from "./finerighe";
 import type { FineRiga } from "./finerighe";
 
 /** Filtri del dialog di apertura: Typst, Markdown, o entrambi. */
@@ -261,6 +262,8 @@ export function creaGestoreFile(
   // Fine riga del file su disco (LF/CRLF): l'editor lavora solo con `\n`, quindi
   // si rileva alla lettura e si riapplica a ogni scrittura (vedi finerighe.ts).
   let fineRiga: FineRiga = "\n";
+  // Il file su disco inizia con il BOM UTF-8: l'editor non lo vede, il salvataggio lo rimette.
+  let bom = false;
   // `true` durante un caricamento da disco: sopprime il segnale "modificato"
   // emesso in modo sincrono da `editor.imposta` (non è una modifica dell'utente).
   let caricamento = false;
@@ -277,8 +280,9 @@ export function creaGestoreFile(
   });
   // Salvataggio in volo (si risolve sempre): chi deve cambiare documento lo attende.
   let attesaSalvataggio: Promise<unknown> = Promise.resolve();
-  // `true` dopo aver avvisato che il salvataggio automatico fallisce (un avviso solo).
-  let avvisoAutosaveDato = false;
+  // Ultimo problema del salvataggio automatico già avvisato (errore, conflitto, sparito):
+  // un avviso solo finché si ripete; `null` dopo una scrittura riuscita (D5).
+  let ultimoAvvisoAutosave: string | null = null;
   // `true` mentre è aperta la domanda «Salva / Non salvare / Annulla».
   let domandaCambioAperta = false;
   // `true` mentre è aperta la domanda "quale versione tenere": niente autosave né altre domande.
@@ -368,6 +372,7 @@ export function creaGestoreFile(
     impostaTestoConRicompilazione(editor, "", onRicompila);
     caricamento = false;
     fineRiga = "\n";
+    bom = false;
     testoDisco = null;
     percorso = null;
     modificato = false;
@@ -525,6 +530,7 @@ export function creaGestoreFile(
       // "modificato"; la compilazione dell'anteprima avviene comunque (voluta).
       // Fine riga rilevata sul testo del disco; all'editor va la forma normalizzata (solo LF).
       fineRiga = rilevaFineRiga(contenuto);
+      bom = rilevaBom(contenuto);
       caricamento = true;
       // Con testo identico CodeMirror non emette `docChanged`: la ricompilazione (nuova
       // radice/World) la chiede `impostaTestoConRicompilazione`.
@@ -636,6 +642,15 @@ export function creaGestoreFile(
     }
   }
 
+  /** Avvisa dell'esito di un salvataggio automatico, una volta per problema (vedi `avvisoAutosave`). */
+  function avvisaAutosave(esito: string): void {
+    const r = avvisoAutosave(esito, ultimoAvvisoAutosave);
+    ultimoAvvisoAutosave = r.ultimo;
+    if (r.messaggio !== null) {
+      onAvviso(r.messaggio);
+    }
+  }
+
   /**
    * Scrive il testo corrente sul percorso indicato e aggiorna lo stato.
    * `automatico` = salvataggio automatico (la cronologia applica l'intervallo
@@ -669,7 +684,7 @@ export function creaGestoreFile(
     try {
       esito = await invoke<string>("salva_file", {
         percorso: destinazione,
-        contenuto: applicaFineRiga(testo, fineRiga),
+        contenuto: applicaFineRiga(testo, fineRiga, bom),
         automatico,
       });
       erroreScrittura = false;
@@ -677,7 +692,7 @@ export function creaGestoreFile(
         return "scartato";
       }
       if (esito === "scritto") {
-        avvisoAutosaveDato = false;
+        ultimoAvvisoAutosave = null;
         percorso = destinazione;
         testoDisco = testo;
         fileSparito = false;
@@ -697,13 +712,8 @@ export function creaGestoreFile(
       erroreScrittura = true;
       if (automatico) {
         console.warn("Salvataggio automatico non riuscito:", e);
-        // Un solo avviso finché l'errore persiste (il flag si azzera a salvataggio riuscito).
-        if (!avvisoAutosaveDato) {
-          avvisoAutosaveDato = true;
-          onAvviso(
-            "Salvataggio automatico non riuscito: riprova con Salva o modifica il documento.",
-          );
-        }
+        // Un solo avviso finché l'errore persiste (si azzera a salvataggio riuscito).
+        avvisaAutosave("errore");
       } else {
         onErrore(e);
       }
@@ -720,6 +730,11 @@ export function creaGestoreFile(
       if (esito !== "conflitto" && esito !== "sparito" && esito !== "errore") {
         riarmaAutosave();
       }
+    }
+    // Automatico: niente dialog, ma conflitto e file sparito si dicono (D5): con
+    // l'osservatore inattivo è l'unico segnale che l'autosave non scrive più.
+    if (automatico) {
+      avvisaAutosave(esito);
     }
     // `senzaDomande` (salvataggio da «Salva / Non salvare»): l'esito va al chiamante,
     // che annulla l'operazione invece di aprire la domanda sul conflitto.
@@ -755,7 +770,17 @@ export function creaGestoreFile(
         await invoke("riconosci_disco", { percorso: destinazione });
         testoDisco = null;
       }
-      return await scriviSu(destinazione, false, senzaDomande);
+      const prima = percorso;
+      const esito = await scriviSu(destinazione, false, senzaDomande);
+      // D2: con un percorso nuovo il World si riaggancia alla cartella del file, così
+      // `#image`/`#include` relativi si risolvono subito. `await`: un'apertura che segue
+      // (salvataggio da «Salva / Non salvare») non deve correre insieme a questo `apri_file`.
+      // La seconda `notifica` fa leggere all'osservazione la radice nuova del World.
+      if (serveRiaggancio(esito, percorso, destinazione, prima)) {
+        await riagganciaWorld(destinazione);
+        notifica();
+      }
+      return esito;
     } catch (e) {
       onErrore(e);
       return "errore";
@@ -834,7 +859,7 @@ export function creaGestoreFile(
     }
     await invoke<boolean>("cronologia_registra", {
       percorso,
-      contenuto: contenutoPerCronologia(testo, fineRiga),
+      contenuto: contenutoPerCronologia(testo, fineRiga, bom),
     });
   }
 
@@ -875,6 +900,7 @@ export function creaGestoreFile(
     // Fine riga rilevata sul testo del disco; l'editor ha solo LF: confrontare il
     // testo CRLF grezzo farebbe sostituire quasi tutto (cursore e scorrimento persi).
     fineRiga = rilevaFineRiga(contenuto);
+    bom = rilevaBom(contenuto);
     caricamento = true;
     try {
       // Azzera la cronologia di annullamento (D1): Ctrl+Z non rimette il testo vecchio
@@ -1000,7 +1026,7 @@ export function creaGestoreFile(
       }
       await invoke<boolean>("cronologia_registra", {
         percorso: file,
-        contenuto: contenutoPerCronologia(normalizzaFineRiga(c), rilevaFineRiga(c)),
+        contenuto: contenutoPerCronologia(normalizzaFineRiga(c), rilevaFineRiga(c), rilevaBom(c)),
       });
       daChiedere = true;
     } catch (e) {
@@ -1030,7 +1056,7 @@ export function creaGestoreFile(
     try {
       const r = await invoke<{ esito: string }>("ripristina_documento_sparito", {
         percorso: file,
-        contenuto: applicaFineRiga(testo, fineRiga),
+        contenuto: applicaFineRiga(testo, fineRiga, bom),
       });
       if (percorso !== file) {
         return;
@@ -1082,8 +1108,9 @@ export function creaGestoreFile(
   }
 
   /**
-   * Riaggancia il World al nuovo percorso dopo una rinomina esterna, così
-   * `#image`/`#include` relativi si risolvono dalla cartella giusta. Il testo
+   * Riaggancia il World al nuovo percorso dopo una rinomina esterna o un «Salva
+   * con nome» (D2), così `#image`/`#include` relativi si risolvono dalla cartella
+   * giusta. Non tocca l'editor: annullamento e cursore restano intatti. Il testo
    * ritornato da `apri_file` si scarta: l'editor tiene il proprio (modifiche
    * non salvate e cursore intatti). Un errore non è fatale: avviso e basta.
    */
@@ -1279,6 +1306,7 @@ export function creaGestoreFile(
     impostaTipo(tipoDaPercorso(nuovoPercorso));
     // `caricamento` sopprime il segnale "modificato" emesso da `editor.imposta`.
     fineRiga = rilevaFineRiga(contenuto);
+    bom = rilevaBom(contenuto);
     caricamento = true;
     impostaTestoConRicompilazione(editor, normalizzaFineRiga(contenuto), onRicompila);
     caricamento = false;
@@ -1293,6 +1321,7 @@ export function creaGestoreFile(
   function convertitoA(tipo: TipoDocumento): void {
     impostaTipo(tipo);
     fineRiga = "\n"; // testo convertito: nuovo documento, fine riga predefinita
+    bom = false;
     // Il formato è cambiato: il file su disco non corrisponde più. Si scollega e
     // si marca come modificato, così il prossimo Salva chiede un nome nuovo con
     // l'estensione corretta (evita di salvare Markdown in un `.typ` e viceversa).
