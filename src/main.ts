@@ -66,6 +66,7 @@ import { MOTORI, titoloComandoMotore } from "./motore";
 import { STILI, etichettaStile } from "./stile";
 import { creaAnteprima, type Anteprima, type MetadatiPagina, type PaginaSvg } from "./anteprima";
 import { ritardoDebounce } from "./debounce";
+import { creaControlloChiusura } from "./chiusura";
 import { caricaImpostazioni, leggiImpostazioni, PREDEFINITE, salvaImpostazioni } from "./impostazioni";
 import type { EventoEsterno } from "./modificheesterne";
 import { creaDialogoCronologia, type DialogoCronologia } from "./cronologia";
@@ -1546,23 +1547,17 @@ void listen<EventoEsterno>("modifica-esterna", (evento): void => {
 // Chiusura della finestra (F5-013): con modifiche non salvate si chiede «Salva / Non
 // salvare / Annulla» (Non salvare le copia in cronologia). Annulla, o un salvataggio
 // non riuscito, annulla la chiusura. Se la domanda stessa fallisce si tenta di mettere
-// il testo in cronologia e la prima volta si resta aperti con un avviso; alla seconda
-// richiesta di chiusura (`chiusuraForzata`) l'app si chiude comunque.
-/** `true` mentre il controllo alla chiusura è in corso (un secondo clic non ne apre un altro). */
-let chiusuraInCorso = false;
-/** `true` dopo un fallimento della domanda di chiusura: la richiesta successiva chiude senza chiedere. */
-let chiusuraForzata = false;
+// il testo in cronologia e la prima volta si resta aperti con un avviso; se fallisce
+// di nuovo alla richiesta successiva l'app si chiude comunque. Ogni richiesta rifà la
+// domanda: la via di fuga non la salta mai (D11, stato in `chiusura.ts`).
+const controlloChiusura = creaControlloChiusura();
 try {
   void getCurrentWindow()
     .onCloseRequested(async (evento): Promise<void> => {
-      if (chiusuraInCorso) {
+      if (!controlloChiusura.inizia()) {
         evento.preventDefault(); // la domanda è già aperta
         return;
       }
-      if (chiusuraForzata) {
-        return; // secondo tentativo dopo un guasto della domanda: si chiude
-      }
-      chiusuraInCorso = true;
       try {
         // Con il salvataggio automatico attivo si attende un salvataggio prima di
         // chiedere: se va a buon fine non c'è nulla da chiedere. Le regole
@@ -1571,32 +1566,33 @@ try {
         if (leggiImpostazioni().autosave && gestoreFile.stato().percorso !== null) {
           await gestoreFile.autosalva();
         }
-        if (!(await gestoreFile.proteggiModifiche("chiudere"))) {
+        const procedi = await gestoreFile.proteggiModifiche("chiudere");
+        controlloChiusura.riuscita();
+        if (!procedi) {
           evento.preventDefault();
         }
       } catch (e) {
         // La domanda è fallita e ci sono modifiche non salvate: prima si prova a
         // metterle in cronologia (se il percorso è noto); poi, al PRIMO fallimento, si
-        // resta aperti con un avviso, e alla richiesta successiva si lascia chiudere
-        // (un guasto non deve mai intrappolare l'utente).
+        // resta aperti con un avviso, e a un secondo fallimento di fila si lascia
+        // chiudere (un guasto non deve mai intrappolare l'utente).
         mostraErrori(e);
         const stato = gestoreFile.stato();
-        if (stato.modificato) {
-          if (stato.percorso !== null) {
-            try {
-              // Dal gestore file: stessa forma (fine riga del file) che scrive `salva_file`.
-              await gestoreFile.registraInCronologia();
-            } catch (e2) {
-              console.warn("Cronologia non raggiunta alla chiusura:", e2);
-            }
+        if (stato.modificato && stato.percorso !== null) {
+          try {
+            // Dal gestore file: stessa forma (fine riga del file) che scrive `salva_file`.
+            await gestoreFile.registraInCronologia();
+          } catch (e2) {
+            console.warn("Cronologia non raggiunta alla chiusura:", e2);
           }
-          chiusuraForzata = true;
+        }
+        if (!controlloChiusura.guasto(stato.modificato)) {
           evento.preventDefault();
           spanStato.textContent =
             "Impossibile chiedere conferma: premi di nuovo X per chiudere";
         }
       } finally {
-        chiusuraInCorso = false;
+        controlloChiusura.fine();
       }
     })
     .catch((e: unknown) => console.warn("Controllo alla chiusura non attivo:", e));

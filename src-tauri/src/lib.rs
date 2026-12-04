@@ -1459,12 +1459,12 @@ async fn installa_pacchetto(nome: String, versione: String) -> Result<(), String
 /// - `contenuto`: testo Typst del documento, salvato come `lib.typ` del pacchetto.
 ///
 /// # Invalidazione cache (comemo)
-/// Dopo una pubblicazione **riuscita** chiama `typst_core::invalida_cache()`: se
-/// il documento corrente importava già `@local/{nome}:{versione}` e una
-/// compilazione precedente era fallita perché il pacchetto non esisteva ancora,
-/// `comemo` ha memoizzato quell'esito di risoluzione (`NotFound`) per il `FileId`.
-/// Svuotare la cache forza la ricompilazione a ri-risolvere il `FileId` e a
-/// trovare il pacchetto appena scritto su disco (vedi `invalida_cache`).
+/// Dopo una pubblicazione **riuscita** chiama `typst_core::invalida_cache()`, che
+/// libera solo la memoria di `comemo`. Se il documento corrente importava già
+/// `@local/{nome}:{versione}` e una compilazione precedente era fallita perché il
+/// pacchetto non esisteva ancora, il `NotFound` resta nel `FileStore` del World:
+/// lo toglie la compilazione successiva (`EditorWorld::compila` resetta il
+/// magazzino dopo un errore di caricamento, A1), non questo comando.
 ///
 /// # Errori
 /// Restituisce `Err(String)` con un messaggio leggibile se nome/versione non sono
@@ -1476,9 +1476,8 @@ async fn pubblica_local(nome: String, versione: String, contenuto: String) -> Re
         // Scarta il PathBuf: al frontend interessa solo l'esito (Ok/Err).
         typst_core::packages::pubblica_local(&nome, &versione, &contenuto).map(|_| ())?;
 
-        // Pubblicazione riuscita: invalida la cache comemo così la prossima
-        // compilazione ri-risolve il FileId del pacchetto @local appena creato
-        // (altrimenti un eventuale `NotFound` memoizzato resterebbe stantio).
+        // Pubblicazione riuscita: libera la memoria di comemo. Un `NotFound`
+        // precedente lo toglie la prossima `compila` (reset del magazzino, A1).
         typst_core::invalida_cache();
         Ok(())
     })

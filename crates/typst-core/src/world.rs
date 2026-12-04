@@ -13,6 +13,7 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
@@ -387,6 +388,13 @@ pub struct EditorWorld {
     /// documento vecchio e un sorgente nuovo, perché gli offset sono calcolati
     /// sui sorgenti del momento della compilazione).
     ultimo_indice: Vec<VoceIndice>,
+    /// `true` se una lettura dal magazzino (file fratello o di pacchetto) ha
+    /// dato errore dopo l'ultimo reset (A1). Il [`FileStore`] memorizza anche
+    /// l'errore e non riprova fino a `reset()`: `compila` resetta quando
+    /// questo flag è vero, così un pacchetto installato o pubblicato dopo, un
+    /// file creato dopo o la rete tornata si vedono al «Compila» successivo.
+    /// Atomico perché `World::source`/`World::file` ricevono `&self`.
+    errore_di_caricamento: AtomicBool,
 }
 
 impl EditorWorld {
@@ -412,6 +420,7 @@ impl EditorWorld {
             tempo: Time::system(),
             ultimo_documento: None,
             ultimo_indice: Vec::new(),
+            errore_di_caricamento: AtomicBool::new(false),
         }
     }
 
@@ -652,7 +661,15 @@ impl EditorWorld {
     /// `svg_pagina`); su errore lo lascia invariato, così l'ultima anteprima
     /// valida resta disponibile. Evita la cache `comemo` dopo la compilazione
     /// per limitarne la crescita nel tempo.
+    ///
+    /// Se una lettura precedente dal magazzino è fallita, prima di compilare
+    /// resetta il [`FileStore`] (A1): l'errore memorizzato non sopravvive e il
+    /// file o il pacchetto si cerca di nuovo. Senza errori il magazzino resta
+    /// com'è (nessuna rilettura dal disco a ogni battitura).
     pub fn compila(&mut self) -> RisultatoCompilazione {
+        if self.errore_di_caricamento.swap(false, Ordering::Relaxed) {
+            self.magazzino.reset();
+        }
         let esito = self.compila_documento();
         let mut diagnostici: Vec<Diagnostico> = esito
             .warnings
@@ -1159,7 +1176,11 @@ impl World for EditorWorld {
         if id == self.id_principale {
             Ok(self.principale.clone())
         } else {
-            self.magazzino.source(id)
+            let esito = self.magazzino.source(id);
+            if esito.is_err() {
+                self.errore_di_caricamento.store(true, Ordering::Relaxed);
+            }
+            esito
         }
     }
 
@@ -1171,7 +1192,11 @@ impl World for EditorWorld {
             // contenuto rispecchi esattamente il testo in memoria.
             Ok(Bytes::new(self.principale.text().as_bytes().to_vec()))
         } else {
-            self.magazzino.file(id)
+            let esito = self.magazzino.file(id);
+            if esito.is_err() {
+                self.errore_di_caricamento.store(true, Ordering::Relaxed);
+            }
+            esito
         }
     }
 

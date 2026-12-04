@@ -152,10 +152,12 @@ pub(crate) fn crea_system_packages() -> typst_kit::packages::SystemPackages {
 
 /// Svuota completamente la cache di memoizzazione di `comemo`.
 ///
-/// Usata dopo una pubblicazione riuscita di un pacchetto `@local`: una
-/// precedente risoluzione fallita (`NotFound`) di quel `FileId` potrebbe
-/// essere rimasta memoizzata, nascondendo il pacchetto appena scritto su
-/// disco fino al prossimo sfratto naturale della cache.
+/// Usata dopo una pubblicazione `@local` o un'installazione riuscita. Non è
+/// questa chiamata a far vedere il pacchetto nuovo: `comemo` riverifica le
+/// letture dal `World` e non nasconde un esito cambiato. Il `NotFound` di una
+/// compilazione precedente resta invece nel `FileStore` dell'`EditorWorld`, e
+/// lo toglie `EditorWorld::compila`, che resetta il magazzino dopo un errore
+/// di caricamento (A1). Qui si libera solo la memoria di `comemo`.
 ///
 /// # Nota di implementazione
 /// Delega a `typst::comemo::evict` — il `comemo` **ri-esportato dal crate

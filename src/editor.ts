@@ -35,6 +35,7 @@ import { eseguiComando, type ComandoFormattazione } from "./formattazione";
 import { messaggioMarcatore, type DiagnosticoBase } from "./errori";
 import { estensioniAssistenza, impostaAssistenzaTypst } from "./assistenza";
 import { sostituzioneMinima } from "./modificheesterne";
+import { sostituisciAzzerandoAnnullamento } from "./annullamento";
 import { centraSuTesta, estensioneFocus, estensioneMacchina } from "./modalita";
 import { estensioniEvidenziazioneTypst, estensioniStile, type TagTypst } from "./stili/editor-stile";
 import { STILE_PREDEFINITO, type SceltaStile } from "./stile";
@@ -61,14 +62,19 @@ export type DiagnosticoEditor = DiagnosticoBase;
 export interface Editor {
   /** Restituisce il testo sorgente corrente. */
   testo(): string;
-  /** Sostituisce l'intero contenuto del documento (per "apri file"). */
+  /**
+   * Sostituisce l'intero contenuto del documento (apri, nuovo, conversione) e azzera la
+   * cronologia di annullamento: Ctrl+Z non riporta il documento precedente.
+   */
   imposta(testo: string): void;
   /**
    * Sostituisce il contenuto modificando solo il tratto che differisce (ricarica
    * da disco, ripristino di una versione): cursore e scorrimento si conservano
-   * per quanto possibile, a differenza di [`Editor.imposta`].
+   * per quanto possibile, a differenza di [`Editor.imposta`]. Con
+   * `azzeraAnnullamento` (ricarica da disco) la cronologia di annullamento si azzera;
+   * senza, la sostituzione resta annullabile come una modifica dell'utente.
    */
-  sostituisci(testo: string): void;
+  sostituisci(testo: string, azzeraAnnullamento?: boolean): void;
   /** Dà il focus all'area di editing. */
   focus(): void;
   /** Inserisce del testo alla posizione del cursore (es. una riga `#import`). */
@@ -182,6 +188,9 @@ export function creaEditor(
   const modalitaMacchina = new Compartment();
   // Colori dei tag propri di Typst (dipendono dal motore caricato, dallo stile e dal tema).
   const evidenziazioneTypst = new Compartment();
+  // `basicSetup` contiene `history()`: svuotare e riempire questo compartment azzera la
+  // cronologia di annullamento dopo una sostituzione del documento (vedi annullamento.ts).
+  const base = new Compartment();
 
   // Versione (per-istanza) delle richieste di cambio linguaggio: l'attivazione
   // Typst passa da un `await import` del chunk WASM, quindi una richiesta più
@@ -204,7 +213,7 @@ export function creaEditor(
   const state = EditorState.create({
     doc: valoreIniziale,
     extensions: [
-      basicSetup, // numeri riga, history, chiusura parentesi, auto-indent, ricerca, fold
+      base.of(basicSetup), // numeri riga, history, chiusura parentesi, auto-indent, ricerca, fold
       search({ top: true }), // pannello di ricerca in alto (la ricerca stessa viene da basicSetup)
       EditorState.phrases.of(FRASI_RICERCA),
       EditorView.domEventHandlers({
@@ -289,12 +298,15 @@ export function creaEditor(
   return {
     testo: () => view.state.doc.toString(),
     imposta: (testo: string) => {
-      // Sostituzione tramite transazione (`dispatch(changes)`), NON tramite
-      // `view.setState`: la transazione conserva compartment, history e listener
-      // e segnala la modifica al chiamante.
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: testo },
-      });
+      // Sostituzione tramite transazione, NON tramite `view.setState`: la transazione
+      // conserva compartment e listener e segnala la modifica al chiamante. Poi la
+      // cronologia di annullamento si azzera (D1): Ctrl+Z non riporta il documento precedente.
+      sostituisciAzzerandoAnnullamento(
+        view,
+        { from: 0, to: view.state.doc.length, insert: testo },
+        base,
+        basicSetup,
+      );
       // Motore wasm (codemirror-lang-typst 0.6.0): l'aggiornamento incrementale delle
       // evidenziazioni dopo una sostituzione dell'intero documento perde gran parte dei
       // colori (misurato: fuzz su 300 sostituzioni totali, 294 diverse dal ricalcolo
@@ -304,14 +316,19 @@ export function creaEditor(
         view.dispatch({ effects: linguaggio.reconfigure(supportoCorrente) });
       }
     },
-    sostituisci: (testo: string) => {
+    sostituisci: (testo: string, azzeraAnnullamento = false) => {
       // Stessa regola di `imposta`: sempre una transazione. Il cambiamento si
       // limita al tratto diverso, così la selezione viene rimappata da CodeMirror.
       const s = sostituzioneMinima(view.state.doc.toString(), testo);
       if (s.da === s.a && s.inserisci === "") {
         return; // testi identici: nessuna transazione, nessun segnale di modifica
       }
-      view.dispatch({ changes: { from: s.da, to: s.a, insert: s.inserisci } });
+      const cambio = { from: s.da, to: s.a, insert: s.inserisci };
+      if (azzeraAnnullamento) {
+        sostituisciAzzerandoAnnullamento(view, cambio, base, basicSetup);
+      } else {
+        view.dispatch({ changes: cambio });
+      }
     },
     focus: () => view.focus(),
     apriRicerca: () => {

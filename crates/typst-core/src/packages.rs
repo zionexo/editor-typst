@@ -360,11 +360,11 @@ fn analizza_indice(testo: &str) -> Result<Vec<PacchettoInfo>, String> {
 /// Pre-scarica un pacchetto `@preview` nella cache standard, senza toccare
 /// il `World`.
 ///
-/// Dopo l'ottenimento invalida la cache `comemo` (come `pubblica_local`,
-/// F4-004): una precedente risoluzione fallita (`NotFound`) di quel pacchetto
-/// — es. una compilazione tentata prima dell'installazione — potrebbe essere
-/// rimasta memoizzata, nascondendo il pacchetto appena scaricato fino al
-/// prossimo sfratto naturale della cache.
+/// Dopo l'ottenimento svuota la cache `comemo` (come `pubblica_local`,
+/// F4-004), ma non è questo a far vedere il pacchetto: l'errore di una
+/// compilazione tentata prima dell'installazione resta nel `FileStore`
+/// dell'`EditorWorld`, e `EditorWorld::compila` lo toglie resettando il
+/// magazzino dopo un errore di caricamento (A1).
 pub fn installa(nome: &str, versione: &str) -> Result<(), String> {
     valida_nome(nome)?;
     let versione = valida_versione(versione)?;

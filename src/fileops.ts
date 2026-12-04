@@ -877,7 +877,9 @@ export function creaGestoreFile(
     fineRiga = rilevaFineRiga(contenuto);
     caricamento = true;
     try {
-      editor.sostituisci(normalizzaFineRiga(contenuto));
+      // Azzera la cronologia di annullamento (D1): Ctrl+Z non rimette il testo vecchio
+      // sopra quello del disco.
+      editor.sostituisci(normalizzaFineRiga(contenuto), true);
     } finally {
       caricamento = false;
     }

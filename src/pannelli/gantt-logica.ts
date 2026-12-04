@@ -26,6 +26,19 @@ export const ANNO_MAX = 2200;
 export const ANNI_MAX = 25;
 /** Lunghezza massima di nomi e gruppi: un nome lunghissimo toglie spazio alle barre (E-LAY-01). */
 export const NOME_MAX = 80;
+/**
+ * Oltre questa lunghezza (nome o gruppo) la colonna dei nomi ha larghezza fissa `LARGHEZZA_NOMI` e i
+ * nomi vanno a capo. Con la larghezza automatica il pacchetto misura il nome più lungo su una riga:
+ * da 50 caratteri su A4 a due colonne la colonna dei nomi supera quella del testo (E-LAY-01, misurato
+ * il 2026-12-04). 24 caratteri di testo normale stanno in circa 12em: sotto la soglia nulla cambia.
+ */
+export const NOME_A_CAPO = 24;
+/**
+ * Larghezza fissa della colonna dei nomi (deve essere una lunghezza: il pacchetto rifiuta `30%`).
+ * semplificazione: 12em non dipende dal contenitore; con 3 colonne e testo a 12pt la colonna dei
+ * nomi supera ancora la colonna del testo → calcolarla dal contenitore (`layout`) se serve.
+ */
+export const LARGHEZZA_NOMI = "12em";
 
 /** Tipo di dipendenza: quale estremo del predecessore e del successore sono legati. */
 export type TipoDipendenza = "fs" | "ss" | "ff" | "sf";
@@ -290,6 +303,10 @@ export function generaGantt(
     `  headers: (${livelli.map(lett).join(", ")}),`,
     `  show-today: ${opz.oggi},`,
   ];
+  // Nomi lunghi: larghezza fissa e nomi a capo, invece di una colonna dei nomi più larga della pagina.
+  if (attivita.some((a) => a.nome.trim().length > NOME_A_CAPO || a.gruppo.trim().length > NOME_A_CAPO)) {
+    parti.push(`  sidebar-width: ${LARGHEZZA_NOMI},`);
+  }
   // L'intervallo lo ricava il pacchetto (include anche pietre miliari e completamenti): si scrive solo se l'utente lo fissa.
   if (opz.da !== "") parti.push(`  start: ${lett(opz.da)},`);
   if (opz.a !== "") parti.push(`  end: ${lett(opz.a)},`);
