@@ -9,8 +9,10 @@
 //!
 //! # Limiti noti (lossy, per design — vedi DECISIONI.md D-007)
 //! - **md → typst**: HTML grezzo (blocco o inline, tranne i commenti `<!-- -->`,
-//!   che diventano commenti Typst), liste di definizione, apice/pedice,
-//!   blocchi di metadati e math sono omessi. Le note a piè di pagina
+//!   che diventano commenti Typst), liste di definizione, apice/pedice e
+//!   math sono omessi. Il front matter YAML (`---` … `---` all'inizio del
+//!   file, come in Obsidian e Jekyll) diventa commenti di riga `//`: non
+//!   compare nel documento e non si perde. Le note a piè di pagina
 //!   (`[^n]`) diventano `#footnote[…]`; un'immagine **sola** nel paragrafo con
 //!   testo alternativo diventa `#figure(image(..), caption: [alt])`, in mezzo
 //!   al testo `#image(.., alt: "…")`. L'annidamento delle liste è reso con
@@ -129,9 +131,57 @@ impl Default for OpzioniMd {
 pub fn md_a_typst_con_opzioni(md: &str, opz: &OpzioniMd) -> String {
     let opzioni =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_FOOTNOTES;
-    let eventi: Vec<Event> = Parser::new_ext(md, opzioni).collect();
+    let mut out = String::new();
+    let corpo = match front_matter(md, opzioni) {
+        Some(fine) => {
+            commenta_righe(&md[..fine], &mut out);
+            &md[fine..]
+        }
+        None => md,
+    };
+    let eventi: Vec<Event> = Parser::new_ext(corpo, opzioni).collect();
     let note = raccogli_note(&eventi, opz);
-    eventi_a_typst(&eventi, &note, opz)
+    out.push_str(&eventi_a_typst(&eventi, &note, opz));
+    out
+}
+
+/// Fine (in byte) del front matter YAML (`---` … `---`/`...`) che apre `md`,
+/// se c'è. Il riconoscimento è quello di pulldown-cmark; la conversione del
+/// resto usa invece le opzioni senza metadati, perché pulldown-cmark
+/// accetterebbe un blocco di metadati a ogni inizio di blocco, non solo
+/// all'inizio del file (un `---` a metà documento è una linea orizzontale).
+///
+/// semplificazione: la chiusura si cerca anche oltre le righe vuote, come in
+/// Jekyll e Pandoc: un documento che comincia con `---` seguito da una riga
+/// di testo e che più avanti ha una riga `---` o `...` diventa commento fino
+/// a quella riga (il testo resta nel commento, non si perde) → per evitarlo
+/// servirebbe chiedere all'utente se il file ha un front matter.
+fn front_matter(md: &str, opzioni: Options) -> Option<usize> {
+    if !md.starts_with("---") {
+        return None;
+    }
+    let opzioni = opzioni | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    match Parser::new_ext(md, opzioni).into_offset_iter().next() {
+        Some((Event::Start(Tag::MetadataBlock(_)), r)) => Some(r.end),
+        _ => None,
+    }
+}
+
+/// Scrive `testo` come commenti di riga Typst (`// …`), una riga di `testo`
+/// per commento: nulla compare nel documento e nulla si perde. Non un
+/// commento a blocco, perché il testo può contenere `*/`. Le righe si
+/// spezzano su tutti gli a capo di Typst ([`typst_syntax::is_newline`],
+/// anche U+2028/U+2029, che pulldown-cmark non considera tali), con `\r\n`
+/// contato come uno solo: così nessun pezzo di riga esce dal commento.
+fn commenta_righe(testo: &str, out: &mut String) {
+    for riga in testo.replace("\r\n", "\n").split(typst_syntax::is_newline) {
+        out.push_str("//");
+        if !riga.is_empty() {
+            out.push(' ');
+            out.push_str(riga);
+        }
+        out.push('\n');
+    }
 }
 
 /// Indice dell'`End` che chiude il `Start` in `eventi[inizio]`.
@@ -221,6 +271,9 @@ struct StatoLista {
     inizio: Option<u64>,
     /// `true` dopo aver emesso la prima voce.
     primo_emesso: bool,
+    /// Posizione in `out` subito dopo il marcatore della voce aperta: a fine
+    /// voce le righe successive si rientrano da qui (vedi [`rientra_voce`]).
+    inizio_voce: usize,
 }
 
 fn eventi_a_typst(eventi: &[Event], note: &HashMap<String, String>, opz: &OpzioniMd) -> String {
@@ -443,13 +496,25 @@ fn avvia_tag_md(tag: Tag, out: &mut String, liste_ordinate: &mut Vec<StatoLista>
         // `block: true` (non l'inline di default): una citazione Markdown è
         // sempre un elemento a blocco, mai in linea nel testo circostante.
         Tag::BlockQuote(_) => out.push_str("\n#quote(block: true)[\n"),
-        Tag::List(numero) => liste_ordinate.push(StatoLista {
-            ordinata: numero.is_some(),
-            // `1.` è il default di Typst (`+`); qualunque altro numero iniziale
-            // (anche 0) va scritto esplicitamente sulla prima voce.
-            inizio: numero.filter(|n| *n != 1),
-            primo_emesso: false,
-        }),
+        Tag::List(numero) => {
+            // Lista annidata: la voce genitrice rientra subito le righe scritte
+            // finora, così il contenuto della sotto-lista non viene ricopiato
+            // a ogni livello (costo lineare, non cubico, con annidamenti
+            // profondi); riprende a contare dopo la sotto-lista (`TagEnd::List`).
+            let livelli = liste_ordinate.len();
+            if let Some(genitore) = liste_ordinate.last_mut() {
+                rientra_voce(out, genitore.inizio_voce, livelli);
+                genitore.inizio_voce = out.len();
+            }
+            liste_ordinate.push(StatoLista {
+                ordinata: numero.is_some(),
+                // `1.` è il default di Typst (`+`); qualunque altro numero
+                // iniziale (anche 0) va scritto esplicitamente sulla prima voce.
+                inizio: numero.filter(|n| *n != 1),
+                primo_emesso: false,
+                inizio_voce: 0,
+            });
+        }
         Tag::Item => {
             out.push('\n');
             // Indentazione a 2 spazi per livello di annidamento (lossy: non
@@ -466,6 +531,9 @@ fn avvia_tag_md(tag: Tag, out: &mut String, liste_ordinate: &mut Vec<StatoLista>
                     l.primo_emesso = true;
                 }
                 _ => out.push_str("- "),
+            }
+            if let Some(l) = liste_ordinate.last_mut() {
+                l.inizio_voce = out.len();
             }
         }
         Tag::Link { dest_url, .. } => {
@@ -513,6 +581,9 @@ fn chiudi_tag_md(fine: TagEnd, out: &mut String, liste_ordinate: &mut Vec<StatoL
         TagEnd::BlockQuote(_) => out.push_str("\n]\n\n"),
         TagEnd::List(_) => {
             liste_ordinate.pop();
+            if let Some(genitore) = liste_ordinate.last_mut() {
+                genitore.inizio_voce = out.len();
+            }
             // Doppio a capo di chiusura solo per la lista di livello 0 (pila
             // vuota dopo il pop): separa la lista dal paragrafo/blocco
             // seguente (un solo `\n` lo lascerebbe attaccato). Per una
@@ -523,13 +594,55 @@ fn chiudi_tag_md(fine: TagEnd, out: &mut String, liste_ordinate: &mut Vec<StatoL
                 out.push_str("\n\n");
             }
         }
+        TagEnd::Item => {
+            let livelli = liste_ordinate.len();
+            if let Some(l) = liste_ordinate.last() {
+                rientra_voce(out, l.inizio_voce, livelli);
+            }
+        }
         TagEnd::Link => out.push(']'),
         TagEnd::Table => out.push_str(")\n\n"),
         TagEnd::TableCell => out.push_str("],\n"),
         // `CodeBlock` è gestito a parte nel chiamante (bufferizzazione per
         // il fence dinamico, vedi `md_a_typst`).
-        TagEnd::Item | TagEnd::TableRow | TagEnd::TableHead | TagEnd::CodeBlock => {}
+        TagEnd::TableRow | TagEnd::TableHead | TagEnd::CodeBlock => {}
         _ => {}
+    }
+}
+
+/// Rientra di 2 spazi per livello (`livelli` = liste aperte, marcatore a
+/// colonna `2 * (livelli - 1)`) ogni riga non vuota che comincia in `out` da
+/// `da` in poi. Il pezzo da `da` è una parte della voce aperta: il resto della
+/// riga del marcatore, oppure il seguito della voce dopo una sotto-lista (che
+/// rientra le proprie righe da sé).
+///
+/// Typst chiude una voce di elenco alla prima riga con colonna minore o
+/// uguale a quella del marcatore: senza rientro un secondo paragrafo, un
+/// blocco di codice, una citazione, una tabella o la riga dopo un a capo
+/// forzato chiuderebbero l'elenco (e quello ordinato ricomincerebbe da 1).
+///
+/// Il contenuto di un blocco di codice resta invariato: tutte le sue righe e
+/// la riga del fence di chiusura ricevono lo stesso prefisso, e Typst toglie
+/// da un raw a blocco il rientro comune (contando la riga di chiusura). Gli
+/// a capo sono quelli di Typst ([`typst_syntax::is_newline`]), così nessuna
+/// riga vista da Typst resta senza prefisso.
+///
+/// semplificazione: un blocco ```` ```{=typst} ```` dentro una voce riceve
+/// lo stesso rientro, che cambia il testo di eventuali stringhe o raw
+/// multiriga al suo interno → per evitarlo servirebbe sapere quali righe
+/// appartengono al Typst grezzo e lasciarle intatte (spezzando però la voce).
+fn rientra_voce(out: &mut String, da: usize, livelli: usize) {
+    let coda = out.split_off(da.min(out.len()));
+    let prefisso = "  ".repeat(livelli);
+    // il pezzo può cominciare a inizio riga (dopo una sotto-lista)
+    let mut a_capo = out.chars().last().is_some_and(typst_syntax::is_newline);
+    for c in coda.chars() {
+        // `\r\n` conta come un solo a capo: dopo `\r` viene un altro a capo
+        if a_capo && !typst_syntax::is_newline(c) {
+            out.push_str(&prefisso);
+        }
+        out.push(c);
+        a_capo = typst_syntax::is_newline(c);
     }
 }
 

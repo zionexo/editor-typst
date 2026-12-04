@@ -522,6 +522,15 @@ pub(crate) fn formatta_numerazione(pattern: &str, numeri: &[u32]) -> String {
 /// di livelli.
 const PROFONDITA_MAX: usize = 32;
 
+/// Budget di espansione dei valori `#let` per documento, in byte di sorgente:
+/// ogni `#nome` sostituito addebita la lunghezza del valore (minimo 1).
+/// [`PROFONDITA_MAX`] limita la profondità, non la larghezza: con
+/// `#let b = [#a #a]`, `#let c = [#b #b]`, … (o `#let a = [#a #a]`) le
+/// espansioni crescono come 2^n. Il conto in byte, e non in espansioni,
+/// limita anche un valore grande ripetuto. Un documento reale resta molto
+/// sotto (un nome di 20 byte usato mille volte ne consuma 20 000).
+pub(crate) const ESPANSIONI_MAX_BYTE: usize = 1 << 20;
+
 struct Costruttore<'a> {
     blocchi: Vec<Blocco>,
     par: Vec<Inline>,
@@ -543,6 +552,9 @@ struct Costruttore<'a> {
     regole_ignorate: usize,
     grafica_omessa: Vec<String>,
     profondita: usize,
+    /// Byte di sorgente già spesi per espandere i valori `#let`
+    /// (vedi [`ESPANSIONI_MAX_BYTE`]).
+    espansi: usize,
 }
 
 /// Analizza un sorgente Typst e produce il [`Documento`].
@@ -569,6 +581,7 @@ pub(crate) fn analizza(sorgente: &str) -> Documento {
         regole_ignorate: 0,
         grafica_omessa: Vec::new(),
         profondita: 0,
+        espansi: 0,
     };
     if radice.diagnosis().errors {
         c.avvisi.aggiungi(
@@ -1106,6 +1119,17 @@ impl<'a> Costruttore<'a> {
             ast::Expr::Ident(i) => {
                 let nome = i.as_str();
                 if let Some(v) = self.valori.get(nome).copied() {
+                    // Il conto resta oltre il tetto: esaurito il budget, ogni
+                    // `#nome` successivo del documento è omesso.
+                    let costo = v.to_untyped().len().max(1);
+                    self.espansi = self.espansi.saturating_add(costo);
+                    if self.espansi > ESPANSIONI_MAX_BYTE {
+                        self.avvisa(
+                            "espansione delle variabili `#let` oltre il limite \
+                             (crescita esponenziale?): parte omessa",
+                        );
+                        return;
+                    }
                     self.profondita += 1;
                     self.espr_hash(v);
                     self.profondita -= 1;
