@@ -842,7 +842,8 @@ impl EditorWorld {
     ///
     /// Il lock del `World` serve solo fin qui: il rendering vero (lento) si fa
     /// dopo, su [`PagineDaEsportare`], a lock rilasciato. Su errore di
-    /// compilazione o intervallo senza pagine restituisce i messaggi.
+    /// compilazione o intervallo senza pagine restituisce i messaggi. Gli
+    /// errori di compilazione portano file, riga e suggerimenti (A9).
     pub fn pagine_da_esportare(
         &mut self,
         pagine: Option<&str>,
@@ -868,7 +869,7 @@ impl EditorWorld {
                     })
                 }
             }
-            Err(errori) => Err(errori.iter().map(|d| d.message.to_string()).collect()),
+            Err(errori) => Err(errori.iter().map(|d| self.testo_errore_export(d)).collect()),
         };
         typst::comemo::evict(30);
         risultato
