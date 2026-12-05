@@ -40,6 +40,7 @@ import {
   salvaImpostazioni,
   type Impostazioni,
 } from "./impostazioni";
+import { adottaLetto, chiediScrittura, type UltimaRichiesta } from "./persistenzascelta";
 
 /** Scelta dell'utente: come `Impostazioni.tema`. */
 export type SceltaTema = Impostazioni["tema"];
@@ -64,14 +65,14 @@ let sceltaStile: SceltaStile = STILE_PREDEFINITO;
 let stileToccato = false;
 // Vero quando il file delle impostazioni e' stato letto (prima di allora ogni scelta va scritta).
 let impostazioniCaricate = false;
-// Stile che risulta scritto su disco (letto all'avvio o salvato con successo): serve a
-// non saltare un nuovo tentativo dopo un salvataggio fallito.
-let stileSalvato: SceltaStile = STILE_PREDEFINITO;
+// Ultimo stile chiesto al disco (letto all'avvio o in scrittura; `null` dopo un salvataggio
+// fallito): il confronto con l'ultimo RICHIESTO evita di lasciare su disco una scelta superata (D8).
+const richiestaStile: UltimaRichiesta<SceltaStile> = { valore: STILE_PREDEFINITO, chiesta: false };
 // Motore di evidenziazione Typst: stessa gestione dello stile (scelta prima del caricamento
-// non sovrascritta; `motoreSalvato` serve a ritentare dopo un salvataggio fallito).
+// non sovrascritta; stesso confronto con l'ultimo motore chiesto al disco).
 let sceltaMotore: MotoreTypst = MOTORE_PREDEFINITO;
 let motoreToccato = false;
-let motoreSalvato: MotoreTypst = MOTORE_PREDEFINITO;
+const richiestaMotore: UltimaRichiesta<MotoreTypst> = { valore: MOTORE_PREDEFINITO, chiesta: false };
 // Osservatori (il menu «Aspetto» si riallinea anche quando la scelta arriva dalla palette).
 const osservatori = new Set<() => void>();
 
@@ -202,18 +203,11 @@ export function osservaAspetto(cb: () => void): () => void {
  * ricade sul classico. Riusabile dalla palette comandi e dal menu «Aspetto».
  */
 export function impostaStile(scelta: SceltaStile): void {
-  const scrivi = devePersistereStile(stileSalvato, scelta, impostazioniCaricate);
+  const scrivi = devePersistereStile(richiestaStile.valore, scelta, impostazioniCaricate);
   stileToccato = true;
   sceltaStile = normalizzaStile(scelta);
   applicaStile();
-  if (scrivi) {
-    const valore = sceltaStile;
-    void persisti({ stile: valore }).then((ok) => {
-      if (ok) {
-        stileSalvato = valore;
-      }
-    });
-  }
+  chiediScrittura(richiestaStile, sceltaStile, scrivi, (valore) => persisti({ stile: valore }));
   notificaCambio();
 }
 
@@ -228,18 +222,11 @@ export function motoreCorrente(): MotoreTypst {
  * Riusabile dalla palette comandi e dal menu «Opzioni».
  */
 export function impostaMotore(scelta: MotoreTypst): void {
-  const scrivi = devePersistereMotore(motoreSalvato, scelta, impostazioniCaricate);
+  const scrivi = devePersistereMotore(richiestaMotore.valore, scelta, impostazioniCaricate);
   motoreToccato = true;
   sceltaMotore = normalizzaMotore(scelta);
   editorAttivo?.impostaMotoreTypst(sceltaMotore);
-  if (scrivi) {
-    const valore = sceltaMotore;
-    void persisti({ motore_typst: valore }).then((ok) => {
-      if (ok) {
-        motoreSalvato = valore;
-      }
-    });
-  }
+  chiediScrittura(richiestaMotore, sceltaMotore, scrivi, (valore) => persisti({ motore_typst: valore }));
   notificaCambio();
 }
 
@@ -344,8 +331,9 @@ export function inizializzaAspetto(
   void caricaImpostazioni().then(() => {
     impostazioniCaricate = true;
     const imp = leggiImpostazioni();
-    stileSalvato = normalizzaStile(imp.stile);
-    motoreSalvato = normalizzaMotore(imp.motore_typst);
+    // Il valore letto non sostituisce una scrittura già chiesta (scelta prima del caricamento).
+    adottaLetto(richiestaStile, normalizzaStile(imp.stile));
+    adottaLetto(richiestaMotore, normalizzaMotore(imp.motore_typst));
     if (!helpToccato) {
       impostaHelpCompletamento(imp.help_completamento !== false);
     }
@@ -353,7 +341,7 @@ export function inizializzaAspetto(
       impostaSuggerimentoParametri(imp.suggerimento_parametri !== false);
     }
     if (!motoreToccato) {
-      sceltaMotore = motoreSalvato;
+      sceltaMotore = normalizzaMotore(imp.motore_typst);
       editorAttivo?.impostaMotoreTypst(sceltaMotore);
     }
     if (!temaToccato) {

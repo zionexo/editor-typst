@@ -102,9 +102,11 @@ export function stileDaSpecchio(valore: unknown): SceltaStile | null {
  * Se `impostaStile` deve scrivere su disco: solo se il valore (normalizzato) cambia,
  * oppure se le impostazioni non sono ancora state caricate (il valore salvato
  * arriverebbe dopo e la scelta resterebbe solo in memoria).
+ *
+ * @param corrente  ultimo stile chiesto al disco (vedi persistenzascelta.ts); `null` = ignoto, si scrive.
  */
 export function devePersistereStile(
-  corrente: SceltaStile,
+  corrente: SceltaStile | null,
   scelta: SceltaStile,
   impostazioniCaricate: boolean,
 ): boolean {

@@ -66,10 +66,11 @@ export function titoloComandoMotore(motore: MotoreTypst): string {
  * quello risultante su disco, oppure se le impostazioni non sono ancora state caricate (il
  * valore salvato arriverebbe dopo e la scelta resterebbe solo in memoria).
  *
- * @param salvato  motore che risulta scritto su disco (letto o salvato con successo).
+ * @param salvato  ultimo motore chiesto al disco (letto all'avvio o in scrittura, vedi
+ *                 persistenzascelta.ts); `null` = ignoto (scrittura fallita), si scrive.
  */
 export function devePersistereMotore(
-  salvato: MotoreTypst,
+  salvato: MotoreTypst | null,
   scelta: unknown,
   impostazioniCaricate: boolean,
 ): boolean {

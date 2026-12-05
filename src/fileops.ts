@@ -53,7 +53,7 @@ import {
 } from "./opzioniesporta";
 import type { EsitoConversione, FormatoEsportazione, OpzioniEsportazione } from "./opzioniesporta";
 import { caricaImpostazioni, leggiImpostazioni, salvaImpostazioni } from "./impostazioni";
-import { aggiungiRecente, eSorgente } from "./recenti";
+import { creaRicordaRecente, eSorgente } from "./recenti";
 import { avvisoTipoDopoRinomina, azioneDopoSparito, confrontaPercorsi, discoInvariato, ricaricaSuperflua, motivoNonRipristinato, serveRiaggancio, stessoPercorso } from "./modificheesterne";
 import { impostaTestoConRicompilazione } from "./ciclocompilazione";
 import { avvisoAutosave } from "./salvataggio";
@@ -547,17 +547,22 @@ export function creaGestoreFile(
     }
   }
 
-  /** Mette `percorso` in testa ai documenti recenti. Un errore di scrittura non disturba l'apertura. */
+  /**
+   * Mette un percorso in testa ai documenti recenti. Un errore di scrittura non disturba l'apertura.
+   * Gli aggiornamenti passano in coda (D12, vedi `creaRicordaRecente`).
+   */
+  const aggiornaRecenti = creaRicordaRecente(
+    async () => {
+      await caricaImpostazioni();
+      // L'elenco si rilegge dal disco: un'altra finestra può averlo già cambiato.
+      return invoke<{ recenti?: string[] }>("leggi_impostazioni")
+        .then((d) => d.recenti ?? [])
+        .catch(() => leggiImpostazioni().recenti);
+    },
+    (recenti) => salvaImpostazioni({ recenti }),
+  );
   function ricordaRecente(percorso: string): void {
-    void caricaImpostazioni()
-      .then(async () => {
-        // L'elenco si rilegge dal disco: un'altra finestra può averlo già cambiato.
-        const elenco = await invoke<{ recenti?: string[] }>("leggi_impostazioni")
-          .then((d) => d.recenti ?? [])
-          .catch(() => leggiImpostazioni().recenti);
-        await salvaImpostazioni({ recenti: aggiungiRecente(elenco, percorso) });
-      })
-      .catch((): void => undefined);
+    void aggiornaRecenti(percorso);
   }
 
   /** Apre un file della cartella-progetto già agganciata (radice invariata). */

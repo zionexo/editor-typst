@@ -24,6 +24,27 @@ export function aggiungiRecente(elenco: readonly string[], percorso: string): st
   return [percorso, ...elenco.filter((p) => chiave(p) !== k)].slice(0, MAX_RECENTI);
 }
 
+/**
+ * Funzione che mette un percorso in testa ai recenti: rilegge l'elenco con `leggi`, lo
+ * aggiorna con `aggiungiRecente` e lo scrive con `scrivi`. Un errore non arriva al chiamante.
+ *
+ * D12: le chiamate passano in coda, una alla volta. Con due aperture ravvicinate le due letture
+ * vedevano lo stesso elenco e la seconda scrittura cancellava la voce della prima.
+ */
+export function creaRicordaRecente(
+  leggi: () => Promise<string[]>,
+  scrivi: (elenco: string[]) => Promise<void>,
+): (percorso: string) => Promise<void> {
+  let coda: Promise<void> = Promise.resolve();
+  return (percorso) => {
+    coda = coda
+      .then(() => leggi())
+      .then((elenco) => scrivi(aggiungiRecente(elenco, percorso)))
+      .catch((): void => undefined);
+    return coda;
+  };
+}
+
 /** Ultimo segmento del percorso (nome del file o della cartella). */
 export function nomeVoce(percorso: string): string {
   const parti = percorso.split(/[\\/]/).filter((s) => s !== "");
