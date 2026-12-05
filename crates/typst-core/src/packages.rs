@@ -6,7 +6,9 @@
 //! standard), così un download di rete non contende mai il lock del `World`
 //! con `compila`/`completa`/`tooltip` (vedi DECISIONI.md F3-001).
 
+use std::any::Any;
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -16,6 +18,7 @@ use typst::syntax::package::{
     PackageInfo, PackageManifest, PackageSpec, PackageVersion, VersionBound, VersionlessPackageSpec,
 };
 use typst::syntax::{LinkedNode, SyntaxKind, VirtualPath};
+use typst_kit::downloader::Downloader;
 use typst_kit::packages::FsPackages;
 
 use crate::crea_system_packages;
@@ -229,18 +232,17 @@ fn cache_fresca(percorso: &Path) -> bool {
         .is_ok_and(|eta| eta < TTL_CACHE)
 }
 
-/// Costruisce l'agent HTTP con TLS di sistema e proxy da ambiente.
+/// Costruisce l'agent HTTP con TLS di sistema e proxy da ambiente, partendo
+/// da `builder` (user agent e timeout scelti dal chiamante).
 ///
 /// Il default di `ureq` (rustls + radici Mozilla incorporate) non conosce le CA
 /// aziendali installate nello store di Windows e fallisce con `UnknownIssuer`
 /// dietro ispezione TLS. Qui si usa `native-tls` (store di sistema) e il proxy
-/// da variabili d'ambiente, come il downloader di typst-kit per i pacchetti.
+/// da variabili d'ambiente, come il `SystemDownloader` di typst-kit.
 ///
 /// Funzione senza I/O di rete: testabile in isolamento.
 // Derivato da typst-kit src/downloader.rs (3ae52774b48987fc78a72ff483068cacc28e46c2), licenza Apache-2.0 — Copyright Typst contributors
-fn costruisci_agent(url: &str) -> Result<ureq::Agent, String> {
-    let mut builder = ureq::AgentBuilder::new();
-
+fn costruisci_agent(url: &str, mut builder: ureq::AgentBuilder) -> Result<ureq::Agent, String> {
     if let Some(proxy) = env_proxy::for_url_str(url)
         .to_url()
         .and_then(|u| ureq::Proxy::new(u).ok())
@@ -267,7 +269,7 @@ fn costruisci_agent(url: &str) -> Result<ureq::Agent, String> {
 fn scarica_indice() -> Result<String, String> {
     use std::io::Read;
 
-    let risposta = costruisci_agent(URL_INDICE)?
+    let risposta = costruisci_agent(URL_INDICE, ureq::AgentBuilder::new())?
         .get(URL_INDICE)
         .timeout(Duration::from_secs(15))
         .call()
@@ -280,6 +282,68 @@ fn scarica_indice() -> Result<String, String> {
         .read_to_string(&mut testo)
         .map_err(|e| e.to_string())?;
     Ok(testo)
+}
+
+/// Attesa massima per aprire la connessione TCP (anche verso il proxy).
+const TIMEOUT_CONNESSIONE_PACCHETTI: Duration = Duration::from_secs(10);
+/// Attesa massima di **ogni** lettura dal socket (intestazioni e corpo): un
+/// proxy che accetta la connessione e poi tace fa fallire il download dopo
+/// questo tempo, invece di bloccare per sempre la compilazione (A2).
+const TIMEOUT_LETTURA_PACCHETTI: Duration = Duration::from_secs(30);
+/// Attesa massima di ogni scrittura sul socket (invio della richiesta).
+const TIMEOUT_SCRITTURA_PACCHETTI: Duration = Duration::from_secs(30);
+
+/// Downloader dei pacchetti `@preview` (archivi e indice) con timeout finiti.
+///
+/// Sostituisce `typst_kit::downloader::SystemDownloader`, il cui agent `ureq`
+/// non ha timeout di lettura né di scrittura: il download avviene dentro
+/// `obtain`, cioè dentro la compilazione e con il lock del `World`, e un
+/// server muto bloccava `compila` (e con lei `completa`, `tooltip`, ...) per
+/// sempre. Stesso TLS di sistema, stesso proxy da ambiente, stesso User-Agent
+/// e stessa conversione del `404` in `NotFound` del `SystemDownloader`.
+///
+/// semplificazione: niente timeout totale. In `ureq` 2.x il timeout totale
+/// prevale su quelli di lettura e scrittura, quindi un server muto
+/// bloccherebbe fino al totale. Un server che manda un byte ogni 29 s resta
+/// illimitato → spostare il download fuori dal lock del `World` (task C4).
+pub(crate) struct DownloaderPacchetti {
+    connessione: Duration,
+    lettura: Duration,
+    scrittura: Duration,
+}
+
+impl Default for DownloaderPacchetti {
+    fn default() -> Self {
+        Self {
+            connessione: TIMEOUT_CONNESSIONE_PACCHETTI,
+            lettura: TIMEOUT_LETTURA_PACCHETTI,
+            scrittura: TIMEOUT_SCRITTURA_PACCHETTI,
+        }
+    }
+}
+
+// Derivato da typst-kit src/downloader.rs (3ae52774b48987fc78a72ff483068cacc28e46c2), licenza Apache-2.0 — Copyright Typst contributors
+impl Downloader for DownloaderPacchetti {
+    fn stream(&self, _: &dyn Any, url: &str) -> io::Result<(Option<usize>, Box<dyn io::Read>)> {
+        let builder = ureq::AgentBuilder::new()
+            .user_agent(crate::AGENTE_UTENTE)
+            .timeout_connect(self.connessione)
+            .timeout_read(self.lettura)
+            .timeout_write(self.scrittura);
+        let risposta = costruisci_agent(url, builder)
+            .map_err(io::Error::other)?
+            .get(url)
+            .call()
+            .map_err(|errore| match errore {
+                // typst-kit distingue «pacchetto inesistente» da questo `NotFound`.
+                ureq::Error::Status(404, _) => io::Error::new(io::ErrorKind::NotFound, errore),
+                errore => io::Error::other(errore),
+            })?;
+        let lunghezza = risposta
+            .header("Content-Length")
+            .and_then(|valore| valore.parse().ok());
+        Ok((lunghezza, risposta.into_reader()))
+    }
 }
 
 /// Voce grezza dell'indice: solo i campi che ci servono, con parsing

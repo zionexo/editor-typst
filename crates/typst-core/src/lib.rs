@@ -143,11 +143,10 @@ pub(crate) fn suffisso_univoco() -> String {
 /// Crea un handle ai pacchetti standard (`@preview` via download di sistema,
 /// `@local`/dati via le directory standard dell'OS). Stateless: ogni chiamata
 /// crea un'istanza indipendente, così le operazioni di rete non condividono
-/// stato con il `World` persistente né fra loro.
+/// stato con il `World` persistente né fra loro. Il downloader ha timeout di
+/// connessione, lettura e scrittura finiti (A2, vedi `DownloaderPacchetti`).
 pub(crate) fn crea_system_packages() -> typst_kit::packages::SystemPackages {
-    typst_kit::packages::SystemPackages::new(typst_kit::downloader::SystemDownloader::new(
-        AGENTE_UTENTE,
-    ))
+    typst_kit::packages::SystemPackages::new(packages::DownloaderPacchetti::default())
 }
 
 /// Svuota completamente la cache di memoizzazione di `comemo`.
