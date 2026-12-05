@@ -779,7 +779,8 @@ impl EditorWorld {
     /// Le opzioni si validano **prima** di compilare (intervallo malformato,
     /// standard incompatibili con i tag). Se il documento viola lo standard
     /// scelto, `typst-pdf` restituisce diagnostica di errore: qui diventa
-    /// `Err` con i messaggi e nessun byte prodotto (nessun panic).
+    /// `Err` con i messaggi e nessun byte prodotto (nessun panic). Gli errori
+    /// di compilazione portano file, riga e suggerimenti (A9).
     pub fn esporta_pdf_con(&mut self, opzioni: &OpzioniPdf) -> Result<Vec<u8>, Vec<String>> {
         let opzioni_typst = opzioni.a_opzioni_typst().map_err(|e| vec![e])?;
         let esito = self.compila_documento();
@@ -805,10 +806,35 @@ impl EditorWorld {
                     pdf
                 }
             }
-            Err(errori) => Err(errori.iter().map(|d| d.message.to_string()).collect()),
+            Err(errori) => Err(errori.iter().map(|d| self.testo_errore_export(d)).collect()),
         };
         typst::comemo::evict(30);
         risultato
+    }
+
+    /// Testo di un errore di compilazione durante un export (A9): messaggio,
+    /// posizione nel documento aperto, origine (file e riga fuori dal main) e
+    /// suggerimenti, con le parole del riquadro errori. Riusa
+    /// [`Self::diagnostico_da`] e la riga/colonna di [`Self::errore_pdf`]
+    /// (stessa regola: span nel main, altrimenti punto di chiamata nel main).
+    fn testo_errore_export(&self, diagnostica: &SourceDiagnostic) -> String {
+        let diagnostico = self.diagnostico_da(diagnostica);
+        let mut testo = diagnostica.message.to_string();
+        if let Some((riga, colonna)) = self.errore_pdf(diagnostica).posizione {
+            let chiamata = if diagnostico.posizione_da_traccia {
+                "punto di chiamata: "
+            } else {
+                ""
+            };
+            testo.push_str(&format!(" ({chiamata}riga {riga}, colonna {colonna})"));
+        }
+        if let Some(origine) = &diagnostico.origine {
+            testo.push_str(&format!("\nOrigine: {origine}"));
+        }
+        for suggerimento in &diagnostico.suggerimenti {
+            testo.push_str(&format!("\nsuggerimento: {suggerimento}"));
+        }
+        testo
     }
 
     /// Compila il documento e prepara le pagine scelte per un export PNG/SVG

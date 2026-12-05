@@ -267,10 +267,17 @@ fn costruisci_agent(url: &str, mut builder: ureq::AgentBuilder) -> Result<ureq::
 /// è deliberatamente ampio, solo a difesa da una risposta abnorme o senza
 /// `Content-Length`.
 fn scarica_indice() -> Result<String, String> {
+    scarica_indice_da(URL_INDICE)
+}
+
+/// Come [`scarica_indice`], da un `url` qualunque: i test lo puntano a un
+/// server finto su 127.0.0.1 per leggere la richiesta grezza (A5).
+fn scarica_indice_da(url: &str) -> Result<String, String> {
     use std::io::Read;
 
-    let risposta = costruisci_agent(URL_INDICE, ureq::AgentBuilder::new())?
-        .get(URL_INDICE)
+    let builder = ureq::AgentBuilder::new().user_agent(crate::AGENTE_UTENTE);
+    let risposta = costruisci_agent(url, builder)?
+        .get(url)
         .timeout(Duration::from_secs(15))
         .call()
         .map_err(|e| e.to_string())?;
