@@ -161,14 +161,36 @@ export function contaOccorrenze(testo: string, frammento: string): number {
   return posizioniOccorrenze(testo, frammento).length;
 }
 
-/** Posizioni di inizio delle occorrenze non sovrapposte di `frammento`. */
+/**
+ * Intervalli `[da, a)` dei segnaposto già presenti, con la regola del core
+ * (`nome_segnaposto` in `modelli.rs`): `{{nome}}`, `{{!nome}}`, con spazi o a capo
+ * interni ammessi (`{{ nome }}`, `{{ ! nome }}`).
+ * semplificazione: niente tetto di 40 caratteri sul nome né finestra di 256 byte → in
+ * quei casi rari si esclude un testo che il core non sostituisce, mai il contrario.
+ */
+function intervalliSegnaposto(testo: string): Array<[number, number]> {
+  return Array.from(testo.matchAll(/\{\{\s*(?:!\s*)?[a-z][a-z0-9_]*\s*\}\}/g), (m) => [m.index, m.index + m[0].length]);
+}
+
+/** `true` se `[da, a)` tocca uno dei segnaposto. */
+function dentroSegnaposto(segnaposti: ReadonlyArray<[number, number]>, da: number, a: number): boolean {
+  return segnaposti.some(([s, e]) => da < e && a > s);
+}
+
+/**
+ * Posizioni di inizio delle occorrenze non sovrapposte di `frammento`, escluse
+ * quelle che cadono dentro un segnaposto già presente (E5: non si rompe il modello).
+ */
 function posizioniOccorrenze(testo: string, frammento: string): number[] {
   const pos: number[] = [];
   if (frammento === "") {
     return pos;
   }
+  const segnaposti = intervalliSegnaposto(testo);
   for (let i = testo.indexOf(frammento); i !== -1; i = testo.indexOf(frammento, i + frammento.length)) {
-    pos.push(i);
+    if (!dentroSegnaposto(segnaposti, i, i + frammento.length)) {
+      pos.push(i);
+    }
   }
   return pos;
 }
@@ -188,7 +210,8 @@ export function sostituzioneMultiplaSensata(frammento: string): boolean {
  * occorrenza identica (se la selezione stessa non è fra quelle non sovrapposte,
  * solo la selezione), altrimenti solo quella selezionata. `null` se la selezione
  * è vuota, fatta di soli spazi o fuori dal testo, se il nome non è valido, o se
- * il frammento contiene già un segnaposto (`{{`/`}}`).
+ * il frammento contiene già un segnaposto (`{{`/`}}`) o cade dentro un segnaposto.
+ * Le occorrenze dentro i segnaposto esistenti non si sostituiscono.
  */
 export function convertiInCampo(
   testo: string,
@@ -202,6 +225,10 @@ export function convertiInCampo(
   }
   const frammento = testo.slice(da, a);
   if (frammento.trim() === "" || frammento.includes("{{") || frammento.includes("}}")) {
+    return null;
+  }
+  // E5: una selezione dentro un segnaposto esistente lo romperebbe (`{{{{x}}_cliente}}`).
+  if (dentroSegnaposto(intervalliSegnaposto(testo), da, a)) {
     return null;
   }
   const sp = segnaposto(nome);
