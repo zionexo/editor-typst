@@ -799,13 +799,11 @@ pub fn scrivi_proprio(
 /// base vista dall'editor: da quel momento un salvataggio non è un conflitto.
 pub fn leggi_e_segna(condiviso: &Condiviso, percorso: &Path) -> io::Result<String> {
     let mut stato = blocca(condiviso);
-    let byte = std::fs::read(percorso)?;
     // Validazione PRIMA di aggiornare noto/base: se il file non è UTF-8 (es.
-    // riscritto da fuori in UTF-16) l'editor non riceve il testo, quindi il
-    // riferimento visto non deve avanzare, altrimenti il prossimo salvataggio
-    // sovrascriverebbe la versione esterna senza Conflitto.
-    let testo =
-        String::from_utf8(byte).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    // riscritto da fuori in UTF-16) o supera il tetto (C7) l'editor non riceve
+    // il testo, quindi il riferimento visto non deve avanzare, altrimenti il
+    // prossimo salvataggio sovrascriverebbe la versione esterna senza Conflitto.
+    let testo = crate::leggi_testo_limitato(percorso)?;
     if stato.e_doc(percorso) {
         stato.azzera_consegnato(percorso);
         stato

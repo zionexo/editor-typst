@@ -624,7 +624,7 @@ impl EditorWorld {
                 "Il file '{relativo}' non è un documento .typ o .md."
             ));
         }
-        let contenuto = std::fs::read_to_string(&reale)
+        let contenuto = crate::leggi_testo_limitato(&reale)
             .map_err(|e| format!("Impossibile aprire il file '{relativo}': {e}"))?;
         // Il FileId deriva dal percorso relativo **canonico su disco** (maiuscole
         // incluse): su Windows `cap1.typ` e `Cap1.typ` sono lo stesso file ma

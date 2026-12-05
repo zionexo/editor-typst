@@ -149,6 +149,64 @@ pub(crate) fn crea_system_packages() -> typst_kit::packages::SystemPackages {
     typst_kit::packages::SystemPackages::new(packages::DownloaderPacchetti::default())
 }
 
+/// Tetto di dimensione del testo di un documento letto dal disco per l'editor
+/// (50 MiB, C7(b)). Un documento Typst o Markdown reale sta sotto pochi MiB; un
+/// file molto più grande farebbe allocare tutta la memoria e passerebbe intero
+/// per l'IPC, bloccando l'app.
+pub const MAX_BYTE_TESTO: u64 = 50 * 1024 * 1024;
+
+/// Legge per intero il testo UTF-8 di un documento destinato all'editor, con
+/// il tetto [`MAX_BYTE_TESTO`] applicato **prima** di leggere.
+///
+/// # Errori
+/// - gli errori di apertura e lettura del file;
+/// - `FileTooLarge` se il file supera il tetto (anche se cresce durante la
+///   lettura), con un messaggio che dice dimensione e tetto;
+/// - `InvalidData` se il contenuto non è UTF-8.
+pub fn leggi_testo_limitato(percorso: &std::path::Path) -> std::io::Result<String> {
+    let file = std::fs::File::open(percorso)?;
+    // Dimensione dallo stesso handle che si legge: nessuna finestra fra controllo
+    // e apertura.
+    let dichiarata = file.metadata()?.len();
+    testo_entro_il_tetto(file, dichiarata, MAX_BYTE_TESTO)
+}
+
+/// Cuore di [`leggi_testo_limitato`], con sorgente, dimensione dichiarata e
+/// tetto espliciti per poterlo esercitare nei test senza file da 50 MiB.
+fn testo_entro_il_tetto(
+    sorgente: impl std::io::Read,
+    dichiarata: u64,
+    tetto: u64,
+) -> std::io::Result<String> {
+    use std::io::Read;
+    let mib = |n: u64| format!("{:.1}", n as f64 / (1024.0 * 1024.0)).replace('.', ",");
+    let troppo_grande = |dimensione: String| {
+        std::io::Error::new(
+            std::io::ErrorKind::FileTooLarge,
+            format!(
+                "file troppo grande per l'editor: {dimensione}, il massimo è {tetto} byte ({} MiB)",
+                mib(tetto)
+            ),
+        )
+    };
+    if dichiarata > tetto {
+        return Err(troppo_grande(format!(
+            "{dichiarata} byte ({} MiB)",
+            mib(dichiarata)
+        )));
+    }
+    // `dichiarata <= tetto`: la capacità iniziale è limitata.
+    let mut byte = Vec::with_capacity(usize::try_from(dichiarata).unwrap_or(0));
+    // `take(tetto + 1)`: un file cresciuto dopo il controllo non si legge oltre.
+    sorgente.take(tetto + 1).read_to_end(&mut byte)?;
+    if byte.len() as u64 > tetto {
+        return Err(troppo_grande(format!(
+            "oltre {tetto} byte (è cresciuto durante la lettura)"
+        )));
+    }
+    String::from_utf8(byte).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
 /// Svuota completamente la cache di memoizzazione di `comemo`.
 ///
 /// Usata dopo una pubblicazione `@local` o un'installazione riuscita. Non è

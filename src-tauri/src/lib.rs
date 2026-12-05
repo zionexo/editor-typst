@@ -146,8 +146,9 @@ async fn apri_file(
     let stato = Arc::clone(&stato);
 
     tauri::async_runtime::spawn_blocking(move || {
-        // Legge il testo del file (errore esplicito se non UTF-8/illeggibile).
-        let contenuto = std::fs::read_to_string(&percorso)
+        // Legge il testo del file (errore esplicito se non UTF-8/illeggibile
+        // o oltre il tetto di dimensione, C7).
+        let contenuto = typst_core::leggi_testo_limitato(Path::new(&percorso))
             .map_err(|e| format!("Impossibile aprire il file '{percorso}': {e}"))?;
 
         let file = Path::new(&percorso);
@@ -1110,7 +1111,7 @@ async fn nuovo_da_template(
         let entrypoint = progetto.entrypoint;
 
         // Legge il contenuto dell'entrypoint da mostrare subito nell'editor.
-        let contenuto = std::fs::read_to_string(&entrypoint).map_err(|e| {
+        let contenuto = typst_core::leggi_testo_limitato(&entrypoint).map_err(|e| {
             format!(
                 "Template creato ma entrypoint '{}' non leggibile: {e}",
                 entrypoint.display()
@@ -1232,7 +1233,7 @@ async fn apri_cartella(
             typst_core::rileva_entrypoint(Path::new(&percorso))?;
 
         // Legge il contenuto dell'entrypoint da mostrare subito nell'editor.
-        let contenuto = std::fs::read_to_string(&entrypoint)
+        let contenuto = typst_core::leggi_testo_limitato(&entrypoint)
             .map_err(|e| format!("Entrypoint '{}' non leggibile: {e}", entrypoint.display()))?;
 
         // Entrypoint relativo alla radice (stessa logica di `nuovo_da_template`):
