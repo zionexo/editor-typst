@@ -126,9 +126,24 @@ impl PagineDaEsportare {
     }
 
     /// Rende ogni pagina in PNG alla risoluzione `ppi` (pixel per pollice; 72
-    /// PPI = 1 pixel per punto tipografico). Validazione di `ppi` e del numero
-    /// di pixel di ogni pagina **prima** di allocare le immagini.
+    /// PPI = 1 pixel per punto tipografico) e li restituisce **tutti insieme**.
+    /// Per scrivere su disco si usa [`Self::png_per_pagina`], che non tiene in
+    /// memoria più di una pagina alla volta (A8).
     pub fn png(&self, ppi: f32) -> Result<Vec<Vec<u8>>, String> {
+        self.png_per_pagina(ppi)?.collect()
+    }
+
+    /// Come [`Self::png`], ma una pagina alla volta (A8): ogni elemento rende e
+    /// codifica la sua pagina solo quando viene chiesto, così il chiamante può
+    /// scriverla e liberarla prima della successiva. Il picco di memoria resta
+    /// quello di una pagina, non cresce con il numero di pagine.
+    ///
+    /// La validazione di `ppi` e del numero di pixel di **ogni** pagina avviene
+    /// subito, prima di rendere la prima: un tetto superato non lascia file a metà.
+    pub fn png_per_pagina(
+        &self,
+        ppi: f32,
+    ) -> Result<impl Iterator<Item = Result<Vec<u8>, String>> + '_, String> {
         let ppi = esporta::valida_ppi(ppi)?;
         for (numero, pagina) in &self.pagine {
             let dim = pagina.0.frame.size();
@@ -148,14 +163,11 @@ impl PagineDaEsportare {
             pixel_per_pt: typst::utils::Scalar::new(f64::from(ppi) / 72.0),
             render_bleed: false,
         };
-        self.pagine
-            .iter()
-            .map(|(numero, pagina)| {
-                typst_render::render(&pagina.0, &opzioni)
-                    .encode_png()
-                    .map_err(|e| format!("codifica PNG della pagina {numero} non riuscita: {e}"))
-            })
-            .collect()
+        Ok(self.pagine.iter().map(move |(numero, pagina)| {
+            typst_render::render(&pagina.0, &opzioni)
+                .encode_png()
+                .map_err(|e| format!("codifica PNG della pagina {numero} non riuscita: {e}"))
+        }))
     }
 
     /// Serializza ogni pagina in SVG (un file per pagina).

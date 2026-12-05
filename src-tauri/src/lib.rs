@@ -454,8 +454,11 @@ enum EsitoImmagini {
 /// # Ritorno
 /// `Scritti { file }` o `Conflitto { esistenti }`. `Err(Vec<String>)` con i
 /// messaggi se la compilazione, l'intervallo, la risoluzione o la scrittura
-/// falliscono. Un errore a metà serie **non annulla** i file già scritti: il
-/// messaggio dice quanti ne sono stati scritti su quanti.
+/// falliscono. Il PNG si rende e si scrive una pagina alla volta (A8); i
+/// controlli su intervallo, nomi, file esistenti, risoluzione e pixel di ogni
+/// pagina avvengono prima del primo file. Un errore a metà serie (scrittura o
+/// codifica) **non annulla** i file già scritti: il messaggio dice quanti ne
+/// sono stati scritti su quanti.
 // 6 argomenti applicativi + 2 `State` iniettati da Tauri: non raggruppabili senza
 // cambiare il contratto `invoke` con il frontend.
 #[allow(clippy::too_many_arguments)]
@@ -517,17 +520,31 @@ async fn esporta_immagini(
             }
         }
 
-        let contenuti: Vec<Vec<u8>> = if formato == "png" {
-            scelte
-                .png(ppi.unwrap_or(typst_core::esporta::PPI_PREDEFINITO))
-                .map_err(|e| vec![e])?
+        // A8: il PNG si rende e si scrive una pagina alla volta (il picco di
+        // memoria è quello di una pagina). Risoluzione e tetto di pixel di ogni
+        // pagina sono già controllati qui, prima di scrivere il primo file.
+        let contenuti: Box<dyn Iterator<Item = Result<Vec<u8>, String>> + '_> = if formato == "png"
+        {
+            Box::new(
+                scelte
+                    .png_per_pagina(ppi.unwrap_or(typst_core::esporta::PPI_PREDEFINITO))
+                    .map_err(|e| vec![e])?,
+            )
         } else {
-            scelte.svg().into_iter().map(String::into_bytes).collect()
+            Box::new(scelte.svg().into_iter().map(|s| Ok(s.into_bytes())))
         };
 
         let totale_file = percorsi.len();
-        for (scritti, (destinazione, byte)) in percorsi.iter().zip(&contenuti).enumerate() {
-            osservatore::scrivi_proprio(&stato, destinazione, byte, false).map_err(|e| {
+        for (scritti, (destinazione, byte)) in percorsi.iter().zip(contenuti).enumerate() {
+            // Una codifica fallita a metà serie si tratta come una scrittura
+            // fallita: i file già scritti restano e il messaggio li conta.
+            let byte = byte.map_err(|e| {
+                vec![format!(
+                    "{e}. Scritti {scritti} file su {totale_file} prima dell'errore; \
+                     i file già scritti restano su disco."
+                )]
+            })?;
+            osservatore::scrivi_proprio(&stato, destinazione, &byte, false).map_err(|e| {
                 vec![format!(
                     "Impossibile salvare '{}': {e}. Scritti {scritti} file su {totale_file} \
                      prima dell'errore; i file già scritti restano su disco.",
