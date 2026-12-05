@@ -4,7 +4,8 @@
  *
  * Gestisce `paper`, `flipped`, `margin` (un valore o `(x:, y:)`), `columns`,
  * `header` (contenuto semplice `[testo]`) e `numbering` (`"1"`). Ogni altro
- * argomento si conserva alla lettera, nello stesso ordine. Nessun DOM, nessun
+ * argomento (anche un `paper` fuori da `FORMATI`) si conserva alla lettera, nello
+ * stesso ordine, con i suoi commenti. Nessun DOM, nessun
  * Tauri: verificata da `pagina.check.ts`.
  */
 
@@ -35,6 +36,8 @@ export const MARGINE_PREDEFINITO_MM = 25;
 export interface StatoPagina {
   /** Nome Typst del formato; sempre uno di `FORMATI`. */
   formato: string;
+  /** `paper` presente ma non fra `FORMATI` (es. `"a6"`): argomento conservato, `formato` ignorato in scrittura. */
+  formatoAvanzato: boolean;
   orizzontale: boolean;
   /** Margine alto/basso e sinistro/destro, già normalizzati (`2.5cm`); stringa vuota = non specificato. */
   margineY: string;
@@ -52,10 +55,14 @@ export interface StatoPagina {
 /** Un argomento della chiamata, come scritto. */
 interface Argomento {
   nome: string | null;
-  /** Testo dell'argomento (valore, senza `nome:`). */
+  /** Testo dell'argomento (valore, senza `nome:` e senza commenti iniziali o finali). */
   valore: string;
-  /** Testo originale intero (con `nome:`). */
+  /** Testo originale (con `nome:` e con i commenti iniziali), senza i commenti finali. */
   grezzo: string;
+  /** Commenti iniziali di `grezzo` (con l'a capo e il rientro che li seguono); vuoto se mancano. */
+  prima: string;
+  /** Commenti dopo l'argomento: quelli prima della virgola e quello sulla stessa riga dopo la virgola. */
+  commento: string;
 }
 
 /** Regola `#set page(...)` trovata nel documento. */
@@ -133,55 +140,83 @@ function chiusuraParentesi(t: string, apertura: number): number {
   return -1;
 }
 
-/** Divide il corpo di una chiamata in argomenti (virgole di primo livello). */
+/**
+ * Divide il corpo di una chiamata in argomenti (virgole di primo livello). I commenti
+ * dopo il codice di un argomento vanno in `commento`, non in `grezzo`: chi riscrive
+ * la regola mette la virgola prima di loro (B-E2).
+ */
 function dividiArgomenti(corpo: string): Argomento[] {
-  const pezzi: string[] = [];
+  /** Pezzo fra due virgole e offset (relativo) subito dopo il suo ultimo carattere di codice. */
+  const pezzi: { testo: string; codice: number }[] = [];
   let profondita = 0;
   let inizio = 0;
+  let fineCodice = 0;
   let i = 0;
   while (i < corpo.length) {
     const c = corpo[i];
-    if (c === "\\") {
-      i += 2;
-      continue;
-    }
-    if (c === '"') {
-      i++;
-      while (i < corpo.length && corpo[i] !== '"') {
-        i += corpo[i] === "\\" ? 2 : 1;
-      }
-      i++;
-      continue;
-    }
-    if (c === "`") {
-      i = saltaRaw(corpo, i);
-      continue;
-    }
     const salto = saltaCommento(corpo, i);
     if (salto !== -1) {
       i = salto;
       continue;
     }
-    if (c === "(" || c === "[" || c === "{") {
-      profondita++;
-    } else if (c === ")" || c === "]" || c === "}") {
-      profondita--;
-    } else if (c === "," && profondita === 0) {
-      pezzi.push(corpo.slice(inizio, i));
+    if (c === "," && profondita === 0) {
+      pezzi.push({ testo: corpo.slice(inizio, i), codice: fineCodice - inizio });
       inizio = i + 1;
+      fineCodice = inizio;
+      i++;
+      continue;
     }
-    i++;
+    if (c === "\\") {
+      i += 2;
+    } else if (c === '"') {
+      i++;
+      while (i < corpo.length && corpo[i] !== '"') {
+        i += corpo[i] === "\\" ? 2 : 1;
+      }
+      i++;
+    } else if (c === "`") {
+      i = saltaRaw(corpo, i);
+    } else {
+      if (c === "(" || c === "[" || c === "{") {
+        profondita++;
+      } else if (c === ")" || c === "]" || c === "}") {
+        profondita--;
+      }
+      i++;
+    }
+    if (!/\s/.test(c)) {
+      fineCodice = Math.min(i, corpo.length);
+    }
   }
-  pezzi.push(corpo.slice(inizio));
-  return pezzi
-    .map((p) => p.trim())
-    .filter((p) => p !== "")
-    .map((grezzo) => {
-      // I commenti che precedono l'argomento restano nel testo originale ma non nel riconoscimento del nome.
-      const senza = grezzo.replace(/^(?:\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/))+\s*/, "");
-      const m = /^([A-Za-z_][\w-]*)\s*:\s*([\s\S]*)$/.exec(senza);
-      return m === null ? { nome: null, valore: senza, grezzo } : { nome: m[1], valore: m[2].trim(), grezzo };
-    });
+  pezzi.push({ testo: corpo.slice(inizio), codice: fineCodice - inizio });
+  const fuori: Argomento[] = [];
+  for (const { testo, codice } of pezzi) {
+    // Un commento di riga subito dopo la virgola, sulla stessa riga, appartiene all'argomento precedente.
+    const stessaRiga = fuori.length > 0 ? /^[ \t]*\/\/[^\n]*/.exec(testo) : null;
+    let da = 0;
+    if (stessaRiga !== null) {
+      const prec = fuori[fuori.length - 1];
+      prec.commento = [prec.commento, stessaRiga[0].trim()].filter((t) => t !== "").join(" ");
+      da = stessaRiga[0].length;
+    }
+    const fine = Math.max(codice, da);
+    const grezzo = testo.slice(da, fine).trim();
+    // Senza codice il pezzo è di soli commenti (es. su righe proprie dopo l'ultima virgola): riga a sé, senza virgola.
+    const commento = testo.slice(fine).trim();
+    if (grezzo === "" && commento === "") {
+      continue;
+    }
+    // I commenti che precedono l'argomento restano nel testo originale ma non nel riconoscimento del nome.
+    const senza = grezzo.replace(/^(?:\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/))+\s*/, "");
+    const prima = grezzo.slice(0, grezzo.length - senza.length);
+    const m = /^([A-Za-z_][\w-]*)\s*:\s*([\s\S]*)$/.exec(senza);
+    fuori.push(
+      m === null
+        ? { nome: null, valore: senza, grezzo, prima, commento }
+        : { nome: m[1], valore: m[2].trim(), grezzo, prima, commento },
+    );
+  }
+  return fuori;
 }
 
 /** Prima `#set page(...)` che inizia una riga, fuori da commenti e raw; `null` se manca o è sbilanciata. */
@@ -245,6 +280,7 @@ export function lunghezzaInMm(valore: string): number | null {
 
 const STATO_VUOTO: StatoPagina = {
   formato: "a4",
+  formatoAvanzato: false,
   orizzontale: false,
   margineY: "",
   margineX: "",
@@ -280,6 +316,8 @@ export function leggiPagina(regola: RegolaPagina | null): StatoPagina {
         const m = /^"([^"]*)"$/.exec(v);
         if (m !== null && m[1] in FORMATI) {
           s.formato = m[1];
+        } else {
+          s.formatoAvanzato = true;
         }
         break;
       }
@@ -351,7 +389,9 @@ const GESTITI = ["paper", "flipped", "margin", "columns", "header", "numbering"]
 /** Argomenti gestiti da scrivere (in ordine fisso); `null` = rimuovere l'argomento se c'è. */
 function argomentiGestiti(s: StatoPagina, esistenti: ReadonlySet<string>): Record<string, string | null> {
   const fuori: Record<string, string | null> = {};
-  fuori.paper = esistenti.has("paper") || s.formato !== "a4" ? `"${s.formato}"` : null;
+  if (!s.formatoAvanzato) {
+    fuori.paper = esistenti.has("paper") || s.formato !== "a4" ? `"${s.formato}"` : null;
+  }
   fuori.flipped = s.orizzontale ? "true" : null;
   if (!s.margineAvanzato) {
     const { margineX: x, margineY: y } = s;
@@ -389,31 +429,37 @@ export function scriviPagina(testo: string, stato: StatoPagina): EsitoPagina | n
   const regola = trovaRegolaPagina(testo);
   const esistenti = new Set((regola?.args ?? []).map((a) => a.nome).filter((n): n is string => n !== null));
   const nuovi = argomentiGestiti(stato, esistenti);
-  const righe: string[] = [];
+  /** Argomenti da scrivere: codice (vuoto = riga di soli commenti) e commenti che lo seguono. */
+  const righe: { testo: string; commento: string }[] = [];
   const scritti = new Set<string>();
   for (const a of regola?.args ?? []) {
     if (a.nome !== null && (GESTITI as readonly string[]).includes(a.nome) && a.nome in nuovi) {
       scritti.add(a.nome);
       if (nuovi[a.nome] !== null) {
-        righe.push(`${a.nome}: ${nuovi[a.nome]}`);
+        righe.push({ testo: `${a.prima}${a.nome}: ${nuovi[a.nome]}`, commento: a.commento });
       }
+      // semplificazione: i commenti di un argomento gestito che si rimuove si perdono con lui.
     } else {
-      righe.push(a.grezzo);
+      righe.push({ testo: a.grezzo, commento: a.commento });
     }
   }
   for (const nome of GESTITI) {
     if (!scritti.has(nome) && nuovi[nome] !== null && nuovi[nome] !== undefined) {
-      righe.push(`${nome}: ${nuovi[nome]}`);
+      righe.push({ testo: `${nome}: ${nuovi[nome]}`, commento: "" });
     }
   }
   if (regola === null && righe.length === 0) {
     return null;
   }
   const rientro = regola?.rientro ?? "";
-  const unaRiga = righe.length <= 2 && righe.every((r) => !r.includes("\n"));
+  // Con un commento la forma su una riga non va: un `//` si mangerebbe la `)` (B-E2).
+  const unaRiga = righe.length <= 2 && righe.every((r) => r.commento === "" && !r.testo.includes("\n"));
+  // La virgola va dopo il codice e prima dei commenti; una riga di soli commenti non ne prende.
+  const riga = (r: { testo: string; commento: string }): string =>
+    r.testo === "" ? r.commento : `${r.testo},${r.commento === "" ? "" : ` ${r.commento}`}`;
   const regolaTesto = unaRiga
-    ? `#set page(${righe.join(", ")})`
-    : `#set page(\n${righe.map((r) => `${rientro}  ${r},`).join("\n")}\n${rientro})`;
+    ? `#set page(${righe.map((r) => r.testo).join(", ")})`
+    : `#set page(\n${righe.map((r) => `${rientro}  ${riga(r)}`).join("\n")}\n${rientro})`;
   if (regola !== null) {
     return {
       cambio: { da: regola.da, a: regola.a, testo: regolaTesto },
