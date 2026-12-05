@@ -1648,7 +1648,19 @@ impl<'a> Costruttore<'a> {
             let richieste = match c {
                 ast::Expr::Int(i) => i.get().max(1) as u128,
                 ast::Expr::Array(a) => a.items().count().max(1) as u128,
-                _ => 1,
+                // una sola dimensione di traccia (`auto`, `1fr`, `2cm`): in
+                // Typst vale una colonna
+                ast::Expr::Auto(_) | ast::Expr::Numeric(_) => 1,
+                // `columns` calcolato da codice (variabile, `(1fr,) * 3`,
+                // `range(..)`): non è valutato. Le celle sono una lista piatta,
+                // quindi la larghezza di riga non si deduce: 1 colonna, con avviso.
+                _ => {
+                    self.avvisa(
+                        "tabella con `columns` non letterale (variabile o espressione): \
+                         non valutato. La tabella è resa con 1 colonna",
+                    );
+                    1
+                }
             };
             colonne = self.colonne_limitate(richieste);
         }
