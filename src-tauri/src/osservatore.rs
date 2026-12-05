@@ -15,13 +15,13 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-use typst_core::cronologia::{ora_utc, Cronologia, EsitoRegistra, Versione};
+use typst_core::cronologia::{ora_utc, percorso_normalizzato, Cronologia, EsitoRegistra, Versione};
 use typst_core::esterni::{
     decidi, percorso_nella_forma_del_documento, stesso_file, Azione, Cambio, Integrita,
     RICONTROLLO_MS,
 };
 use typst_core::sorveglianza::{
-    avvia_watcher, blocca, elabora, imposta_documento, ricontrolla, ripristina_sparito,
+    avvia_watcher, blocca, elabora, imposta_documento_con_forma, ricontrolla, ripristina_sparito,
     Elaborazione, EsitoSparito,
 };
 use typst_core::EditorWorld;
@@ -215,11 +215,17 @@ pub(crate) async fn osserva_documento<R: Runtime>(
         let doc = percorso.map(PathBuf::from);
         let radice =
             radice_mondo.or_else(|| doc.as_deref().and_then(Path::parent).map(Path::to_path_buf));
+        // Forma normalizzata del documento calcolata PRIMA del lock dello stato
+        // (S3): su un'unità di rete lenta `canonicalize` dura decine di secondi.
+        let doc = doc.map(|d| {
+            let forma = percorso_normalizzato(&d);
+            (d, forma)
+        });
 
         let mut guardia = blocca(&condiviso);
         guardia.letti = Some(letti);
         let cond2 = Arc::clone(&condiviso);
-        imposta_documento(&mut guardia, doc, non_salvato, radice, |r| {
+        imposta_documento_con_forma(&mut guardia, doc, non_salvato, radice, |r| {
             let app2 = app.clone();
             avvia_watcher(r, move |eventi| {
                 let el = elabora(&mut blocca(&cond2), &eventi);

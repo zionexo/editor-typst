@@ -95,19 +95,40 @@ pub(crate) const fn fs_senza_maiuscole() -> bool {
 /// esiste, altrimenti la cartella genitrice canonicalizzata + il nome, altrimenti
 /// il percorso così com'è.
 pub(crate) fn percorso_stabile(percorso: &Path) -> PathBuf {
-    if let Ok(c) = std::fs::canonicalize(percorso) {
+    if let Ok(c) = canonicalizza(percorso) {
         return c;
     }
     if let (Some(genitore), Some(nome)) = (percorso.parent(), percorso.file_name()) {
-        if let Ok(c) = std::fs::canonicalize(genitore) {
+        if let Ok(c) = canonicalizza(genitore) {
             return c.join(nome);
         }
     }
     percorso.to_path_buf()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Solo test (S3): funzione chiamata prima di ogni `canonicalize` di
+    /// [`percorso_stabile`] **sul thread corrente**. Simula un percorso di rete
+    /// lento (dorme) e conta gli accessi al disco, senza toccare gli altri test.
+    pub(crate) static SPIA_CANONICALIZE: std::cell::Cell<Option<fn(&Path)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// `std::fs::canonicalize` (accesso al disco: su un percorso di rete lento può
+/// durare decine di secondi), con la spia dei test.
+fn canonicalizza(percorso: &Path) -> io::Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(spia) = SPIA_CANONICALIZE.with(std::cell::Cell::get) {
+        spia(percorso);
+    }
+    std::fs::canonicalize(percorso)
+}
+
 /// Forma testuale normalizzata del percorso di un file, per chiavi e confronti.
-pub(crate) fn percorso_normalizzato(percorso: &Path) -> String {
+/// Accede al disco (`canonicalize`): su un percorso di rete lento può durare
+/// decine di secondi, quindi non va chiamata tenendo un lock (S3).
+pub fn percorso_normalizzato(percorso: &Path) -> String {
     normalizza_percorso(
         &percorso_stabile(percorso).to_string_lossy(),
         fs_senza_maiuscole(),

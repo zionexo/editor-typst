@@ -37,6 +37,7 @@
 //! 3ae52774b48987fc78a72ff483068cacc28e46c2), licenza Apache-2.0 — Copyright
 //! Typst contributors: il filtro `e_rilevante` (`is_relevant_event_kind`).
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -46,7 +47,9 @@ use std::time::{Duration, Instant};
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-use crate::cronologia::{ora_utc, Cronologia};
+use crate::cronologia::{
+    fs_senza_maiuscole, normalizza_percorso, ora_utc, percorso_normalizzato, Cronologia,
+};
 use crate::esterni::{
     da_rileggere, e_nome_di_backup, nuovo_nome_nella_forma_del_documento,
     percorso_fuori_dall_albero, percorso_ignorato, percorso_nella_forma_del_documento,
@@ -149,6 +152,25 @@ pub struct Stato {
     /// ha davvero in mano): una versione diversa letta dopo è un Conflitto, non
     /// un contenuto da adottare in silenzio. Consumato dal primo aggancio del file.
     consegnato: Option<(PathBuf, Impronta)>,
+    /// `(doc, percorso_normalizzato(doc))`: forma normalizzata del documento,
+    /// calcolata quando `doc` cambia (S3). `canonicalize` accede al disco e su un
+    /// percorso di rete lento dura decine di secondi: così il confronto «è il
+    /// documento aperto?» non lo ripete sotto il lock. Vale solo se il primo
+    /// elemento è ancora `doc` (un'assegnazione diretta di `doc` la rende stantia).
+    forma_doc: Option<(PathBuf, String)>,
+}
+
+/// `true` se `a` e `b` hanno la stessa grafia (separatori, prefisso `\\?\` e,
+/// su Windows, maiuscole non contano): stesso file senza accedere al disco.
+fn stessa_grafia(a: &Path, b: &Path) -> bool {
+    let lessicale = |p: &Path| normalizza_percorso(&p.to_string_lossy(), fs_senza_maiuscole());
+    lessicale(a) == lessicale(b)
+}
+
+/// `true` se `p` è il file `doc`, di cui `forma_doc` è la forma normalizzata già
+/// calcolata: stessa grafia, oppure stessa forma (si risolve solo `p`).
+fn stesso_file_forma(p: &Path, doc: &Path, forma_doc: &str) -> bool {
+    stessa_grafia(p, doc) || percorso_normalizzato(p) == forma_doc
 }
 
 /// Registra il contenuto che `apri_file` ha appena consegnato all'editor per
@@ -158,10 +180,39 @@ pub fn segna_consegnato(condiviso: &Condiviso, percorso: &Path, contenuto: &[u8]
 }
 
 impl Stato {
+    /// Forma normalizzata del documento aperto: quella memorizzata, senza
+    /// accesso al disco, se è ancora di `doc`. Altrimenti (`doc` assegnato
+    /// direttamente, come fanno i test) la calcola ora.
+    fn forma_doc(&self) -> Option<Cow<'_, str>> {
+        let doc = self.doc.as_deref()?;
+        Some(match &self.forma_doc {
+            Some((p, f)) if p == doc => Cow::Borrowed(f.as_str()),
+            _ => Cow::Owned(percorso_normalizzato(doc)),
+        })
+    }
+
+    /// Imposta il documento aperto con la sua forma normalizzata già calcolata.
+    fn imposta_doc(&mut self, doc: Option<(PathBuf, String)>) {
+        self.doc = doc.as_ref().map(|(d, _)| d.clone());
+        self.forma_doc = doc;
+    }
+
+    /// `true` se `percorso` è il documento aperto. Risolve solo `percorso` (se la
+    /// grafia differisce), mai il documento.
     fn e_doc(&self, percorso: &Path) -> bool {
+        match (self.doc.as_deref(), self.forma_doc()) {
+            (Some(d), Some(f)) => stesso_file_forma(percorso, d, &f),
+            _ => false,
+        }
+    }
+
+    /// Come [`Stato::e_doc`] con la forma di `percorso` già calcolata dal
+    /// chiamante **prima** di prendere il lock: nessun accesso al disco.
+    fn e_doc_forma(&self, percorso: &Path, forma: &str) -> bool {
         self.doc
             .as_deref()
-            .is_some_and(|d| stesso_file(d, percorso))
+            .is_some_and(|d| stessa_grafia(d, percorso))
+            || self.forma_doc().is_some_and(|f| f == forma)
     }
 
     /// Scarta il contenuto consegnato se è dello STESSO file: una dichiarazione
@@ -313,9 +364,31 @@ pub fn avvia_watcher(
 /// voci sotto la nuova radice e `avvia` ne crea uno nuovo. Se l'avvio fallisce
 /// la radice viene ricordata e **non** si riprova finché non cambia.
 /// Ritorna `true` se un watcher è attivo.
+///
+/// Calcola la forma normalizzata di `doc` (accesso al disco) sotto il lock del
+/// chiamante: il guscio usa [`imposta_documento_con_forma`], che la riceve già
+/// calcolata fuori dal lock.
 pub fn imposta_documento(
     stato: &mut Stato,
     doc: Option<PathBuf>,
+    non_salvato: bool,
+    radice: Option<PathBuf>,
+    avvia: impl FnOnce(&Path) -> notify::Result<RecommendedWatcher>,
+) -> bool {
+    let doc = doc.map(|d| {
+        let forma = percorso_normalizzato(&d);
+        (d, forma)
+    });
+    imposta_documento_con_forma(stato, doc, non_salvato, radice, avvia)
+}
+
+/// Come [`imposta_documento`], con il documento accompagnato dalla sua forma
+/// normalizzata ([`percorso_normalizzato`]) calcolata dal chiamante **prima** di
+/// prendere il lock dello Stato (S3: su un percorso di rete lento `canonicalize`
+/// dura decine di secondi). La forma resta memorizzata finché `doc` non cambia.
+pub fn imposta_documento_con_forma(
+    stato: &mut Stato,
+    doc: Option<(PathBuf, String)>,
     non_salvato: bool,
     radice: Option<PathBuf>,
     avvia: impl FnOnce(&Path) -> notify::Result<RecommendedWatcher>,
@@ -326,27 +399,39 @@ pub fn imposta_documento(
     let mut doc = doc;
     if let Some((vecchio, nuovo)) = stato.ultima_rinomina.clone() {
         match &doc {
-            Some(d) if stesso_file(d, &vecchio) && stato.e_doc(&nuovo) => {
-                doc = stato.doc.clone();
+            Some((d, f)) if stesso_file_forma(&vecchio, d, f) && stato.e_doc(&nuovo) => {
+                doc = stato
+                    .doc
+                    .clone()
+                    .zip(stato.forma_doc().map(Cow::into_owned));
             }
             _ => stato.ultima_rinomina = None,
         }
     }
     let cambiato = match (&stato.doc, &doc) {
-        (Some(a), Some(b)) => !stesso_file(a, b),
+        (Some(_), Some((b, f))) => !stato.e_doc_forma(b, f),
         (None, None) => false,
         _ => true,
     };
     if cambiato {
+        // semplificazione: `dimentica` risolve il VECCHIO documento sotto il lock
+        // (se stava su un'unità di rete caduta, aprire un altro file attende) →
+        // per evitarlo serve una chiave già calcolata nell'API di `Osservatore`.
         if let Some(vecchio) = stato.doc.take() {
             stato.osservatore.dimentica(&vecchio);
         }
         // Contenuto consegnato all'editor per QUESTO file (consumato comunque).
         let consegnato = match stato.consegnato.take() {
-            Some((p, i)) if doc.as_deref().is_some_and(|n| stesso_file(&p, n)) => Some(i),
+            Some((p, i))
+                if doc
+                    .as_ref()
+                    .is_some_and(|(n, f)| stesso_file_forma(&p, n, f)) =>
+            {
+                Some(i)
+            }
             _ => None,
         };
-        if let Some(nuovo) = &doc {
+        if let Some((nuovo, _)) = &doc {
             match leggi(nuovo) {
                 Lettura::Contenuto(i) => {
                     // `prev` = disco (coerente col watcher: nessun evento spurio);
@@ -372,7 +457,7 @@ pub fn imposta_documento(
                 Lettura::Illeggibile => stato.osservatore.imposta_noto_illeggibile(nuovo),
             }
         }
-        stato.doc = doc;
+        stato.imposta_doc(doc);
         stato.rinomine_attese.clear();
     } else if doc.is_some() {
         // Stesso file ma magari scritto in altra forma (drive mappato, `subst`):
@@ -381,13 +466,13 @@ pub fn imposta_documento(
         // contenuto, quello è ciò che l'editor ha (il disco può essere già a una
         // versione più nuova che il watcher non ha ancora elaborato) e diventa
         // il noto, evitando un "ricaricato" spurio all'evento tardivo.
-        if let (Some(d), Some((p, i))) = (&doc, stato.consegnato.clone()) {
-            if stesso_file(&p, d) {
+        if let (Some((d, f)), Some((p, i))) = (&doc, stato.consegnato.clone()) {
+            if stesso_file_forma(&p, d, f) {
                 stato.consegnato = None;
                 stato.osservatore.imposta_noto(d, Some(i));
             }
         }
-        stato.doc = doc;
+        stato.imposta_doc(doc);
     }
     stato.non_salvato = non_salvato;
 
@@ -469,7 +554,13 @@ pub fn elabora_a(stato: &mut Stato, eventi: &[EventoFs], adesso: Instant) -> Ela
         return out;
     };
     let doc = stato.doc.clone();
-    let e_doc = |p: &Path| doc.as_deref().is_some_and(|d| stesso_file(d, p));
+    // Forma del documento memorizzata (S3): per ogni percorso del batch si
+    // risolve solo il percorso, mai di nuovo il documento.
+    let forma_doc = stato.forma_doc().map(Cow::into_owned);
+    let e_doc = |p: &Path| match (doc.as_deref(), forma_doc.as_deref()) {
+        (Some(d), Some(f)) => stesso_file_forma(p, d, f),
+        _ => false,
+    };
     // Nascosti/esclusi si ignorano, tranne il documento stesso (un file che
     // inizia per "." si osserva comunque).
     let ignora = |p: &Path| percorso_ignorato(&radice, p) && !e_doc(p);
@@ -484,7 +575,7 @@ pub fn elabora_a(stato: &mut Stato, eventi: &[EventoFs], adesso: Instant) -> Ela
     let rescan = eventi.iter().any(|e| e.tipo == TipoEvento::Rescan);
     if rescan {
         if let Some(d) = doc.as_ref() {
-            if !batch.toccati.iter().any(|p| stesso_file(p, d)) {
+            if !batch.toccati.iter().any(|p| e_doc(p)) {
                 batch.toccati.push(d.clone());
             }
         }
@@ -697,7 +788,10 @@ pub fn ricontrolla_a(
                     .unwrap_or_else(|| percorso_nella_forma_del_documento(d, &nuovo, stesso_file)),
                 None => nuovo.clone(),
             };
-            stato.doc = Some(nuovo_fe);
+            // Forma del nuovo documento calcolata una volta qui (il nuovo file è
+            // appena stato letto sotto lock), poi memorizzata (S3).
+            let forma = percorso_normalizzato(&nuovo_fe);
+            stato.imposta_doc(Some((nuovo_fe, forma)));
             stato.ultima_rinomina = Some((percorso.to_path_buf(), nuovo.clone()));
             stato.rinomine_attese.clear();
             stato.recenti.retain(|(r, _)| !stesso_file(r, &nuovo));
@@ -758,8 +852,12 @@ pub fn scrivi_proprio(
     contenuto: &[u8],
     automatico: bool,
 ) -> io::Result<EsitoScrittura> {
+    // S3: forma di `percorso` calcolata PRIMA del lock (`canonicalize` può
+    // durare decine di secondi su un percorso di rete). Il confronto avviene sotto
+    // lock con il documento di quel momento: un cambio di documento nel mezzo è visto.
+    let forma = percorso_normalizzato(percorso);
     let mut stato = blocca(condiviso);
-    let e_doc = stato.e_doc(percorso);
+    let e_doc = stato.e_doc_forma(percorso, &forma);
     if automatico && !e_doc {
         return Ok(EsitoScrittura::Conflitto);
     }
@@ -798,13 +896,14 @@ pub fn scrivi_proprio(
 /// Se è il documento aperto, ciò che si è letto diventa il contenuto noto e la
 /// base vista dall'editor: da quel momento un salvataggio non è un conflitto.
 pub fn leggi_e_segna(condiviso: &Condiviso, percorso: &Path) -> io::Result<String> {
+    let forma = percorso_normalizzato(percorso); // prima del lock (S3)
     let mut stato = blocca(condiviso);
     // Validazione PRIMA di aggiornare noto/base: se il file non è UTF-8 (es.
     // riscritto da fuori in UTF-16) o supera il tetto (C7) l'editor non riceve
     // il testo, quindi il riferimento visto non deve avanzare, altrimenti il
     // prossimo salvataggio sovrascriverebbe la versione esterna senza Conflitto.
     let testo = crate::leggi_testo_limitato(percorso)?;
-    if stato.e_doc(percorso) {
+    if stato.e_doc_forma(percorso, &forma) {
         stato.azzera_consegnato(percorso);
         stato
             .osservatore
@@ -828,8 +927,9 @@ pub fn riconosci_disco(
     cronologia: Option<&Cronologia>,
     max_versioni: usize,
 ) -> io::Result<()> {
+    let forma = percorso_normalizzato(percorso); // prima del lock (S3)
     let mut stato = blocca(condiviso);
-    if !stato.e_doc(percorso) {
+    if !stato.e_doc_forma(percorso, &forma) {
         return Ok(());
     }
     let byte = match std::fs::read(percorso) {
@@ -882,8 +982,9 @@ pub fn ripristina_sparito(
     cronologia: Option<&Cronologia>,
     max_versioni: usize,
 ) -> io::Result<EsitoSparito> {
+    let forma = percorso_normalizzato(percorso); // prima del lock (S3)
     let mut stato = blocca(condiviso);
-    if !stato.e_doc(percorso) {
+    if !stato.e_doc_forma(percorso, &forma) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "il percorso non è il documento aperto: nessun ripristino",
