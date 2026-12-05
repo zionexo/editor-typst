@@ -117,6 +117,10 @@ chiamata nel documento principale, e le note con suggerimenti aiutano a corregge
   dati). Gli `#include`, le immagini e i file di dati si risolvono rispetto alla cartella.
   *Ricarica risorse del progetto* (dalla palette) rilegge i file dopo averli modificati
   fuori dall'app.
+- **Documenti non fidati**: Typster legge i file sotto la cartella del documento aperto, come il
+  compilatore Typst. Un documento può incorporare questi file con `#read`, `#image` o `#pdf.attach`.
+  Il PDF o il file esportato può così contenere i tuoi dati. Non aprire documenti Typst di cui non
+  ti fidi da cartelle con dati personali (Download, Desktop, cartella utente).
 - **Trascina e rilascia**: trascinando dall'Esplora risorse un file `.typ` o `.md` sulla finestra lo
   apri come con *Apri*; trascinando una cartella la apri come progetto. Con più elementi si apre il
   primo. Anche qui, se ci sono modifiche non salvate, l'app chiede se salvarle.

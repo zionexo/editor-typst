@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 
+use super::html::url_sicuro;
 use super::ir::{
     lessico, testo_semplice, Allineamento, Avvisi, Blocco, Documento, Immagine, Inline, Misura,
     Tabella, TipoEt, TipoFigura,
@@ -354,6 +355,14 @@ impl<'d> Rend<'d> {
                 }
                 Inline::Codice(t) => {
                     let _ = write!(out, "\\texttt{{{}}}", esc(t));
+                }
+                // Schema non consentito (`run:`, `file:`, `javascript:`): niente
+                // `\href` (hyperref creerebbe un'azione Launch), resta il testo.
+                Inline::Link { url, contenuto } if url_sicuro(url).is_none() => {
+                    self.avvisa(format!(
+                        "collegamento con schema non consentito «{url}»: reso come testo"
+                    ));
+                    self.inline(contenuto, out, fragile);
                 }
                 Inline::Link { url, contenuto } => {
                     self.req.link = true;

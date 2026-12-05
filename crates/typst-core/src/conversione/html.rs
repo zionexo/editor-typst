@@ -116,8 +116,8 @@ fn id_da_etichetta(e: &str) -> String {
 }
 
 /// Verifica lo schema di un URL: `Some(url)` se sicuro (http, https, mailto,
-/// tel, ftp o relativo).
-fn url_sicuro(u: &str) -> Option<&str> {
+/// tel, ftp o relativo). Usata anche dall'export LaTeX.
+pub(crate) fn url_sicuro(u: &str) -> Option<&str> {
     let u = u.trim();
     let normalizzato: String = u.chars().filter(|c| *c > ' ' && *c != '\u{7f}').collect();
     let fine_schema = normalizzato.find([':', '/', '?', '#']);
