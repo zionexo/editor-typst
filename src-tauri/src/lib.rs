@@ -1710,13 +1710,25 @@ pub fn run() {
         .plugin(blocca_navigazione())
         .manage(Arc::new(Mutex::new(mondo)))
         .manage(osservatore::Condiviso::default())
-        .setup(move |_app| {
+        .setup(move |app| {
             // F5-007: scansione dei font fuori dal percorso di avvio. Un
             // fallimento di `spawn` non è fatale: i font si costruiranno al
             // primo uso (prima compilazione).
             let _ = std::thread::Builder::new()
                 .name("precarico-font".into())
                 .spawn(move || font.precarica());
+            // C2: `document.title` non cambia da solo il titolo nativo (barra
+            // delle applicazioni). Le finestre con `create: false` in
+            // `tauri.conf.json` si creano qui come farebbe Tauri, più l'hook che
+            // copia il titolo del documento: nessun permesso IPC in più.
+            for config in app.config().app.windows.iter().filter(|f| !f.create) {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+                    .on_document_title_changed(|finestra, titolo| {
+                        // Un titolo non impostato non è fatale (niente panic).
+                        let _ = finestra.set_title(&titolo);
+                    })
+                    .build()?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
