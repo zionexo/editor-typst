@@ -50,8 +50,22 @@ export interface DatiGrafico {
 /** Risultato dell'analisi della tabella. */
 export type EsitoTabella = { dati: DatiGrafico } | { errore: string };
 
-/** Separatore della tabella: tab, punto e virgola, spazi o, in mancanza, virgola. */
+/**
+ * Separatore della tabella: il primo fra tab, punto e virgola, virgola e spazi che dà a
+ * tutte le righe lo stesso numero di colonne (almeno due). La virgola vale solo se nessuna
+ * cella dopo la prima riga contiene spazi: altrimenti è la virgola decimale di una tabella
+ * separata da spazi (`1,5 2,5`). La prima riga è esclusa perché l'intestazione può avere
+ * spazi (`Tempo (s)`). Se nessuno vale, la scelta di prima (tab, `;`, spazi, virgola)
+ * tiene i messaggi d'errore di sempre.
+ */
 function separatore(righe: readonly string[]): RegExp {
+  for (const sep of [/\t/, /;/, /,/, /\s+/]) {
+    const celle = righe.map((r) => r.split(sep));
+    const colonne = celle[0].length;
+    if (colonne < 2 || celle.some((c) => c.length !== colonne)) continue;
+    if (sep.source === "," && celle.slice(1).some((r) => r.some((c) => /\s/.test(c.trim())))) continue;
+    return sep;
+  }
   if (righe.some((r) => r.includes("\t"))) return /\t/;
   if (righe.some((r) => r.includes(";"))) return /;/;
   if (righe.some((r) => /\S\s+\S/.test(r))) return /\s+/;
@@ -61,7 +75,7 @@ function separatore(righe: readonly string[]): RegExp {
 /**
  * Analizza una tabella incollata (almeno due colonne e due righe di dati). La prima
  * riga è un'intestazione se contiene celle non numeriche. La virgola è decimale
- * (`1,5`) salvo quando è l'unico separatore (CSV).
+ * (`1,5`) salvo quando è il separatore (CSV).
  */
 export function analizzaTabella(testo: string): EsitoTabella {
   const righe = testo.split(/\r?\n/).map((r) => r.trim()).filter((r) => r !== "");
