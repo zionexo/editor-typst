@@ -78,6 +78,32 @@ export function valoriIniziali(campi: readonly CampoModello[], oggi: string = is
 }
 
 /**
+ * Valori del modulo dopo la scelta di `modello` (clic, Invio, Spazio o freccia).
+ * Riscegliere il modello già scelto conserva i valori scritti; un modello diverso
+ * riparte dai predefiniti.
+ */
+export function valoriDopoScelta(
+  scelto: string | null,
+  valori: Record<string, string>,
+  modello: Pick<ModelloInfo, "id" | "campi">,
+  oggi: string = isoOggi(),
+): Record<string, string> {
+  return modello.id === scelto ? valori : valoriIniziali(modello.campi, oggi);
+}
+
+/** Stato della vista Modelli: primo elenco in arrivo, primo elenco fallito, elenco disponibile. */
+export type StatoModelli = "caricamento" | "errore" | "pronto";
+
+/**
+ * Stato della vista Modelli dopo un esito di `elenca_modelli`. Un successo dà
+ * sempre «pronto». Un fallimento dà «errore» solo se non c'è ancora un elenco:
+ * una ricarica fallita non nasconde l'elenco già mostrato (l'errore resta nella riga di stato).
+ */
+export function statoDopoCaricamento(prima: StatoModelli, riuscito: boolean): StatoModelli {
+  return riuscito || prima === "pronto" ? "pronto" : "errore";
+}
+
+/**
  * Valori da mandare al core: le date diventano `16 ottobre 2026`, gli altri
  * campi si ripuliscono dagli spazi ai bordi (l'`elenco` conserva le righe).
  */

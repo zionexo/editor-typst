@@ -34,12 +34,15 @@ import {
   nomeCampoValido,
   riepilogoModello,
   sostituzioneMultiplaSensata,
+  statoDopoCaricamento,
   tipoInputData,
+  valoriDopoScelta,
   valoriIniziali,
   valoriPerCore,
   type Cambio,
   type CampoModello,
   type ModelloInfo,
+  type StatoModelli,
   type TipoCampo,
 } from "./strumenti-logica";
 
@@ -114,7 +117,9 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
   const radice = el("div", "str-pannello");
   let vista: Vista = "lista";
   let modelli: ModelloInfo[] = [];
-  let caricati = false;
+  let statoModelli: StatoModelli = "caricamento";
+  /** Messaggio dell'ultimo caricamento fallito, mostrato nello stato «errore». */
+  let erroreModelli = "";
   let ricerca = "";
   let scelto: string | null = null;
   let valori: Record<string, string> = {};
@@ -200,15 +205,21 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
         return;
       }
       modelli = m;
-      caricati = true;
+      statoModelli = statoDopoCaricamento(statoModelli, true);
       if (scelto === null || modelloScelto() === undefined) {
         scelto = modelli[0]?.id ?? null;
         valori = valoriIniziali(modelloScelto()?.campi ?? [], isoOggi());
       }
     } catch (e) {
       opz.onErrore(e);
+      if (mio !== progressivo) {
+        return;
+      }
+      statoModelli = statoDopoCaricamento(statoModelli, false);
+      erroreModelli = testoErrore(e);
     }
-    disegna();
+    // Dopo un «Riprova» riuscito il pulsante sparisce: il fuoco va alla ricerca, non al corpo della pagina.
+    disegna(statoModelli === "pronto" && document.activeElement?.id === "str-riprova" ? ".str-ricerca" : undefined);
   }
 
   // ---- Vista: lista ----
@@ -259,6 +270,15 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
 
   function vistaModelli(): HTMLElement[] {
     const fuori: HTMLElement[] = [indietro("Strumenti", "lista"), el("h3", "str-titolo", "Modelli")];
+    if (statoModelli === "errore") {
+      // Senza ricerca: digitare ridisegnerebbe l'avviso e lo farebbe rileggere a ogni tasto.
+      const errore = el("p", "str-descrizione str-avviso", `⚠ Modelli non caricati. ${erroreModelli}`);
+      errore.setAttribute("role", "alert");
+      const riprova = pulsante("Riprova", "str-secondario", () => void carica());
+      riprova.id = "str-riprova";
+      fuori.push(errore, riprova);
+      return fuori;
+    }
     const cerca = el("input", "str-ricerca");
     cerca.type = "search";
     cerca.placeholder = "Cerca un modello…";
@@ -270,7 +290,7 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
     });
     fuori.push(cerca);
 
-    if (!caricati) {
+    if (statoModelli === "caricamento") {
       fuori.push(el("p", "pannello-vuoto", "Caricamento dei modelli…"));
       return fuori;
     }
@@ -299,8 +319,9 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
       );
       r.append(el("span", "str-mini"), testo);
       const scegli = (modello: ModelloInfo): void => {
+        // Riscegliere il modello già scelto sposta solo il fuoco: i valori scritti restano.
+        valori = valoriDopoScelta(scelto, valori, modello, isoOggi());
         scelto = modello.id;
-        valori = valoriIniziali(modello.campi, isoOggi());
         disegna(`[data-id="${CSS.escape(modello.id)}"]`);
       };
       r.addEventListener("click", () => scegli(m));
