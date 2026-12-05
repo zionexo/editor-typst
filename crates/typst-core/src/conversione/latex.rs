@@ -390,13 +390,7 @@ impl<'d> Rend<'d> {
                         if k > 0 {
                             interno.push_str("\n\n");
                         }
-                        match blocco {
-                            Blocco::Paragrafo(v) => self.inline(v, &mut interno, true),
-                            altro => {
-                                let a = testo_blocco(altro);
-                                interno.push_str(&esc(&a));
-                            }
-                        }
+                        self.blocco_in_nota(blocco, &mut interno);
                     }
                     out.push_str(&interno);
                     out.push('}');
@@ -470,6 +464,54 @@ impl<'d> Rend<'d> {
             if out[p..].trim_start().starts_with('[') {
                 out.insert_str(p, "{}");
             }
+        }
+    }
+
+    /// Un blocco dentro `\footnote{…}`. L'argomento ammette solo materiale in
+    /// linea: niente ambienti (`figure`, `table`, `equation`, `verbatim`,
+    /// `center`). Equazione e immagine passano in linea; figura e tabella
+    /// in forma ridotta (testo), con un avviso.
+    fn blocco_in_nota(&mut self, b: &Blocco, out: &mut String) {
+        match b {
+            Blocco::Paragrafo(v) => self.inline(v, out, true),
+            Blocco::Equazione {
+                formula,
+                numero,
+                etichetta,
+            } => {
+                if numero.is_some() || etichetta.is_some() {
+                    self.avvisa(
+                        "equazione numerata in una nota a piè di pagina: resa in linea, \
+                         senza numero né etichetta"
+                            .into(),
+                    );
+                }
+                // stesso percorso della formula in linea (ripieghi e pacchetti)
+                self.inline(&[Inline::Math(formula.clone())], out, true);
+            }
+            Blocco::Immagine(i) => self.immagine(i, out),
+            Blocco::Figura {
+                corpo, didascalia, ..
+            } => {
+                self.avvisa(AVVISO_FLOTTANTE_IN_NOTA.into());
+                for (k, c) in corpo.iter().enumerate() {
+                    if k > 0 {
+                        out.push(' ');
+                    }
+                    self.blocco_in_nota(c, out);
+                }
+                if let Some(d) = didascalia {
+                    if !corpo.is_empty() {
+                        out.push(' ');
+                    }
+                    self.inline(d, out, true);
+                }
+            }
+            Blocco::Tabella(_) => {
+                self.avvisa(AVVISO_FLOTTANTE_IN_NOTA.into());
+                out.push_str(&esc(&testo_blocco(b)));
+            }
+            altro => out.push_str(&esc(&testo_blocco(altro))),
         }
     }
 
@@ -948,6 +990,11 @@ impl<'d> Rend<'d> {
     }
 }
 
+/// Avviso unico per figure e tabelle dentro una nota (deduplicato da [`Avvisi`]).
+const AVVISO_FLOTTANTE_IN_NOTA: &str =
+    "figure e tabelle in una nota a piè di pagina: rese come testo, senza numero \
+     (\\footnote non ammette ambienti flottanti)";
+
 /// Testo semplice di un blocco non paragrafo (usato nelle note).
 fn testo_blocco(b: &Blocco) -> String {
     match b {
@@ -962,7 +1009,43 @@ fn testo_blocco(b: &Blocco) -> String {
         Blocco::Citazione { corpo, .. } => {
             corpo.iter().map(testo_blocco).collect::<Vec<_>>().join(" ")
         }
-        _ => String::new(),
+        Blocco::Termini(v) => v
+            .iter()
+            .map(|(t, d)| {
+                let d = d.iter().map(testo_blocco).collect::<Vec<_>>().join(" ");
+                format!("{}: {d}", testo_semplice(t))
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
+        // celle separate da «, », righe da «; » (come le voci di una lista)
+        Blocco::Tabella(t) => t
+            .intestazione
+            .iter()
+            .chain(&t.righe)
+            .map(|r| {
+                r.iter()
+                    .map(|c| testo_semplice(&c.contenuto))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
+        // forme ridotte per i blocchi annidati (elenco o citazione in nota)
+        Blocco::Figura {
+            corpo, didascalia, ..
+        } => corpo
+            .iter()
+            .map(testo_blocco)
+            .chain(didascalia.as_deref().map(testo_semplice))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+        Blocco::Equazione { formula, .. } => formula.sorgente.trim().to_string(),
+        Blocco::Immagine(i) => i.alt.clone().unwrap_or_default(),
+        Blocco::Segnaposto(t) => format!("[{t}]"),
+        Blocco::Separatore | Blocco::SaltoPagina | Blocco::Bibliografia { .. } | Blocco::Indice => {
+            String::new()
+        }
     }
 }
 
