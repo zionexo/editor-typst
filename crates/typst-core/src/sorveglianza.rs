@@ -873,6 +873,10 @@ pub enum EsitoSparito {
 /// dell'editor è integro (D-014): voce in cronologia, poi scrittura atomica
 /// registrata come propria. Non scrive mai se il file esiste di nuovo, né se la
 /// cartella genitrice non c'è più.
+///
+/// # Errori
+/// `Err` (`InvalidInput`) se `percorso` non è il documento aperto: come il
+/// salvataggio automatico, il ripristino non scrive mai un altro file (C9).
 pub fn ripristina_sparito(
     condiviso: &Condiviso,
     percorso: &Path,
@@ -881,6 +885,12 @@ pub fn ripristina_sparito(
     max_versioni: usize,
 ) -> io::Result<EsitoSparito> {
     let mut stato = blocca(condiviso);
+    if !stato.e_doc(percorso) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "il percorso non è il documento aperto: nessun ripristino",
+        ));
+    }
     // Controllo dentro il lock: chi ricrea il file da fuori non viene sovrascritto.
     if leggi(percorso) != Lettura::Assente {
         return Ok(EsitoSparito::Esiste);

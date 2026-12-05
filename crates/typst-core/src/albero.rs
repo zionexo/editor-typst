@@ -13,9 +13,11 @@
 //!   di Windows) non si seguono e non compaiono; percorsi con nomi non UTF-8
 //!   sono ignorati (non rappresentabili verso il frontend);
 //! - **limiti**: profondità e numero di voci sono limitati (`troncato` lo
-//!   segnala), così una cartella enorme non blocca l'interfaccia.
+//!   segnala), così una cartella enorme non blocca l'interfaccia. La visita è
+//!   per livelli: una cartella enorme non nasconde le sorelle.
 
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::path::Path;
 
 use serde::Serialize;
@@ -188,92 +190,118 @@ pub fn percorso_per_frontend(percorso: &Path) -> String {
 /// leggibile (permessi, rimossa nel frattempo) viene saltata: l'albero
 /// mostra ciò che si riesce a leggere.
 pub fn elenca_albero(radice: &Path) -> Result<AlberoFile, String> {
+    elenca_albero_con_tetto(radice, NODI_MASSIMI)
+}
+
+/// [`elenca_albero`] con un tetto di voci esplicito (i test ne usano uno basso).
+///
+/// La visita è **per livelli** (B14): le voci di profondità N si contano tutte
+/// prima di quelle di profondità N+1. Così una cartella enorme non consuma il
+/// tetto a spese delle cartelle sorelle, che restano visibili (al più vuote, con
+/// `troncato` a `true`).
+fn elenca_albero_con_tetto(radice: &Path, tetto: usize) -> Result<AlberoFile, String> {
+    // Voci lette per ogni cartella (indice 0 = radice), montate in albero alla fine.
+    let mut cartelle: Vec<Vec<Voce>> = vec![Vec::new()];
+    // Cartelle da leggere: (percorso, indice in `cartelle`, profondità).
+    let mut coda = VecDeque::from([(radice.to_path_buf(), 0usize, 0usize)]);
     let mut conteggio = 0usize;
     let mut troncato = false;
-    let nodi = leggi_cartella(radice, "", 0, &mut conteggio, &mut troncato).map_err(|e| {
-        format!(
-            "Impossibile leggere la cartella del progetto '{}': {e}",
-            radice.display()
-        )
-    })?;
+    'livelli: while let Some((cartella, indice, profondita)) = coda.pop_front() {
+        let voci = match std::fs::read_dir(&cartella) {
+            Ok(voci) => voci,
+            // Sottocartella non leggibile: si mostra vuota, l'albero prosegue.
+            Err(_) if indice > 0 => continue,
+            Err(e) => {
+                return Err(format!(
+                    "Impossibile leggere la cartella del progetto '{}': {e}",
+                    radice.display()
+                ))
+            }
+        };
+        for voce in voci {
+            let Ok(voce) = voce else { continue };
+            let Some(nome) = voce.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            // `file_type` non segue i collegamenti: symlink e giunzioni si riconoscono
+            // e si scartano, così non si esce mai dalla radice.
+            let Ok(tipo) = voce.file_type() else { continue };
+            if tipo.is_symlink() {
+                continue;
+            }
+            let e_cartella = tipo.is_dir();
+            if !e_cartella && !tipo.is_file() {
+                continue;
+            }
+            if da_escludere(&nome, e_cartella) {
+                continue;
+            }
+            if conteggio >= tetto {
+                troncato = true;
+                break 'livelli;
+            }
+            conteggio += 1;
+            let figli = if !e_cartella {
+                None
+            } else if profondita >= PROFONDITA_MASSIMA {
+                troncato = true;
+                None
+            } else {
+                let nuova = cartelle.len();
+                cartelle.push(Vec::new());
+                coda.push_back((voce.path(), nuova, profondita + 1));
+                Some(nuova)
+            };
+            let tipo = if e_cartella {
+                TipoNodo::Cartella
+            } else {
+                tipo_file(&nome)
+            };
+            cartelle[indice].push(Voce { nome, tipo, figli });
+        }
+    }
     Ok(AlberoFile {
         radice: percorso_per_frontend(radice),
-        nodi,
+        nodi: monta(&mut cartelle, 0, ""),
         troncato,
     })
 }
 
-/// Legge una cartella (`prefisso` = percorso relativo con `/` finale, o vuoto).
-fn leggi_cartella(
-    cartella: &Path,
-    prefisso: &str,
-    profondita: usize,
-    conteggio: &mut usize,
-    troncato: &mut bool,
-) -> std::io::Result<Vec<NodoFile>> {
-    let mut nodi = Vec::new();
-    for voce in std::fs::read_dir(cartella)? {
-        let Ok(voce) = voce else { continue };
-        let Some(nome) = voce.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        // `file_type` non segue i collegamenti: symlink e giunzioni si riconoscono
-        // e si scartano, così non si esce mai dalla radice.
-        let Ok(tipo) = voce.file_type() else { continue };
-        if tipo.is_symlink() {
-            continue;
-        }
-        let e_cartella = tipo.is_dir();
-        if !e_cartella && !tipo.is_file() {
-            continue;
-        }
-        if da_escludere(&nome, e_cartella) {
-            continue;
-        }
-        if *conteggio >= NODI_MASSIMI {
-            *troncato = true;
-            break;
-        }
-        *conteggio += 1;
-        let percorso = format!("{prefisso}{nome}");
-        if e_cartella {
-            let figli = if profondita >= PROFONDITA_MASSIMA {
-                *troncato = true;
-                Vec::new()
-            } else {
-                // Sottocartella non leggibile: si mostra vuota, l'albero prosegue.
-                leggi_cartella(
-                    &voce.path(),
-                    &format!("{percorso}/"),
-                    profondita + 1,
-                    conteggio,
-                    troncato,
-                )
-                .unwrap_or_default()
-            };
-            nodi.push(NodoFile {
-                nome,
+/// Voce letta durante la visita; `figli` è l'indice della sua cartella in
+/// `cartelle` (solo per le cartelle in cui si è scesi).
+struct Voce {
+    nome: String,
+    tipo: TipoNodo,
+    figli: Option<usize>,
+}
+
+/// Monta i nodi della cartella `indice` (`prefisso` = percorso relativo con `/`
+/// finale, o vuoto): cartelle prima, poi file, in ordine naturale.
+fn monta(cartelle: &mut [Vec<Voce>], indice: usize, prefisso: &str) -> Vec<NodoFile> {
+    let voci = std::mem::take(&mut cartelle[indice]);
+    let mut nodi: Vec<NodoFile> = voci
+        .into_iter()
+        .map(|v| {
+            let percorso = format!("{prefisso}{}", v.nome);
+            let figli = v
+                .figli
+                .map(|i| monta(cartelle, i, &format!("{percorso}/")))
+                .unwrap_or_default();
+            NodoFile {
+                nome: v.nome,
                 percorso,
-                tipo: TipoNodo::Cartella,
+                tipo: v.tipo,
                 figli,
-            });
-        } else {
-            let tipo = tipo_file(&nome);
-            nodi.push(NodoFile {
-                nome,
-                percorso,
-                tipo,
-                figli: Vec::new(),
-            });
-        }
-    }
+            }
+        })
+        .collect();
     nodi.sort_by(|a, b| {
         let cartella = |n: &NodoFile| n.tipo == TipoNodo::Cartella;
         cartella(b)
             .cmp(&cartella(a))
             .then_with(|| confronta_nomi(&a.nome, &b.nome))
     });
-    Ok(nodi)
+    nodi
 }
 
 #[cfg(test)]
