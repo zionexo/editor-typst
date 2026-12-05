@@ -91,7 +91,11 @@ export function creaVistaGrafici(opz: OpzioniVistaGrafici): VistaGrafici {
     t.placeholder = "tempo;temperatura\n0;20\n1;22\n2;21";
     t.setAttribute("spellcheck", "false");
     const stato = el("p", "str-descrizione");
+    // Avviso non bloccante sui dati (E18, «1.234»): senza role="alert", che parlerebbe a ogni tasto.
+    const avviso = el("p", "str-descrizione str-avviso");
     const aggiornaStato = (): void => {
+      avviso.textContent = "";
+      avviso.hidden = true;
       if (tabella.trim() === "") {
         stato.textContent = "La prima colonna è X, le altre sono le serie. Separatori: tab, ; o spazi.";
         return;
@@ -101,13 +105,17 @@ export function creaVistaGrafici(opz: OpzioniVistaGrafici): VistaGrafici {
         "errore" in r
           ? r.errore
           : `${r.dati.x.length} righe, ${r.dati.serie.length} serie`;
+      if ("avvisi" in r && r.avvisi.length > 0) {
+        avviso.textContent = `⚠ ${r.avvisi.join(" ")}`;
+        avviso.hidden = false;
+      }
     };
     t.addEventListener("input", () => {
       tabella = t.value;
       aggiornaStato();
     });
     aggiornaStato();
-    fuori.push(campoForm("Dati (incolla una tabella)", t, "str-gr-tabella"), stato);
+    fuori.push(campoForm("Dati (incolla una tabella)", t, "str-gr-tabella"), stato, avviso);
 
     // Libreria: lilaq per i grafici di dati standard, CeTZ per quelli da ritoccare a mano
     const motore = el("select", "str-input");

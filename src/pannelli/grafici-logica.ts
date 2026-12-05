@@ -47,8 +47,31 @@ export interface DatiGrafico {
   nomiColonne: string[];
 }
 
-/** Risultato dell'analisi della tabella. */
-export type EsitoTabella = { dati: DatiGrafico } | { errore: string };
+/** Risultato dell'analisi della tabella; `avvisi` non bloccano l'inserimento. */
+export type EsitoTabella = { dati: DatiGrafico; avvisi: string[] } | { errore: string };
+
+/** `1.234`: un solo punto e tre cifre, senza zero davanti. Può essere 1,234 o 1234 (E18). */
+const PUNTO_AMBIGUO = /^[-+]?[1-9]\d{0,2}\.\d{3}$/;
+/** `2.345,5` o `1.234.567`: punto delle migliaia, che `Number` non legge. */
+const PUNTO_MIGLIAIA = /^[-+]?[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/;
+
+/**
+ * Avviso E18 sulle celle incollate (non normalizzate: `1,234` con `;` è una virgola
+ * decimale, non ambigua). Il valore letto non cambia: `1.234` resta 1,234. L'avviso
+ * manca se un'altra cella ha un punto con un numero di decimali diverso da tre (`2.5`):
+ * lì il punto è di sicuro decimale.
+ */
+function avvisiPunto(corpo: readonly (readonly string[])[]): string[] {
+  const celle = corpo.flat();
+  const ambiguo = celle.find((c) => PUNTO_AMBIGUO.test(c));
+  if (ambiguo === undefined || celle.some((c) => /\.(?:\d{1,2}|\d{4,})$/.test(c))) {
+    return [];
+  }
+  return [
+    `«${ambiguo}» è letto come ${ambiguo.replace(".", ",")}: il punto separa i decimali. ` +
+      `Se il punto separa le migliaia, scrivi ${ambiguo.replace(".", "")} senza punto.`,
+  ];
+}
 
 /**
  * Separatore della tabella: il primo fra tab, punto e virgola, virgola e spazi che dà a
@@ -75,7 +98,8 @@ function separatore(righe: readonly string[]): RegExp {
 /**
  * Analizza una tabella incollata (almeno due colonne e due righe di dati). La prima
  * riga è un'intestazione se contiene celle non numeriche. La virgola è decimale
- * (`1,5`) salvo quando è il separatore (CSV).
+ * (`1,5`) salvo quando è il separatore (CSV). Il punto è sempre decimale: `1.234` vale
+ * 1,234, con un avviso se può essere un separatore delle migliaia (E18).
  */
 export function analizzaTabella(testo: string): EsitoTabella {
   const righe = testo.split(/\r?\n/).map((r) => r.trim()).filter((r) => r !== "");
@@ -84,12 +108,8 @@ export function analizzaTabella(testo: string): EsitoTabella {
   }
   const sep = separatore(righe);
   const virgolaDecimale = sep.source !== ",";
-  const celle = righe.map((r) =>
-    r.split(sep).map((c) => {
-      const t = c.trim();
-      return virgolaDecimale ? t.replace(",", ".") : t;
-    }),
-  );
+  const grezze = righe.map((r) => r.split(sep).map((c) => c.trim()));
+  const celle = grezze.map((r) => r.map((t) => (virgolaDecimale ? t.replace(",", ".") : t)));
   const colonne = celle[0].length;
   if (colonne < 2) {
     return { errore: "Servono almeno due colonne (X e una serie)" };
@@ -109,10 +129,14 @@ export function analizzaTabella(testo: string): EsitoTabella {
   if (colonne - 1 > SERIE_MAX) {
     return { errore: `Troppe serie: al massimo ${SERIE_MAX}` };
   }
+  const corpoGrezzo = conIntestazione ? grezze.slice(1) : grezze;
   for (let i = 0; i < corpo.length; i++) {
     const cattiva = corpo[i].findIndex((c) => !eNumero(c));
     if (cattiva !== -1) {
-      return { errore: `Riga ${i + 1 + (conIntestazione ? 1 : 0)}, colonna ${cattiva + 1}: «${corpo[i][cattiva]}» non è un numero` };
+      // La cella come è stata incollata (`2.345,5`), non quella normalizzata (`2.345.5`).
+      const g = corpoGrezzo[i][cattiva];
+      const migliaia = PUNTO_MIGLIAIA.test(g) ? `. Il punto delle migliaia non è ammesso: scrivi ${g.replace(/\./g, "")}` : "";
+      return { errore: `Riga ${i + 1 + (conIntestazione ? 1 : 0)}, colonna ${cattiva + 1}: «${g}» non è un numero${migliaia}` };
     }
   }
   const nomiColonne = conIntestazione
@@ -124,6 +148,7 @@ export function analizzaTabella(testo: string): EsitoTabella {
       serie: Array.from({ length: colonne - 1 }, (_, k) => corpo.map((r) => Number(r[k + 1]))),
       nomiColonne,
     },
+    avvisi: avvisiPunto(corpoGrezzo),
   };
 }
 
