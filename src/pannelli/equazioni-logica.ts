@@ -172,7 +172,7 @@ export const STRUTTURE: readonly Struttura[] = [
   {
     id: "accento", etichetta: "Accento sopra un simbolo", pacchetto: null,
     campi: [
-      { id: "tipo", etichetta: "Accento", predefinito: "hat", scelte: ["hat", "tilde", "bar", "dot", "arrow", "overline"] },
+      { id: "tipo", etichetta: "Accento", predefinito: "hat", scelte: ["hat", "tilde", "macron", "dot", "arrow", "overline"] },
       { id: "base", etichetta: "Simbolo", predefinito: "x" },
     ],
     genera: (v) => `${v.tipo}(${v.base})`,
