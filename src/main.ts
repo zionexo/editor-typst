@@ -108,6 +108,7 @@ import {
   type EsitoConversione,
   type FormatoEsportazione,
 } from "./opzioniesporta";
+import { mostraErroreFatale } from "./errorefatale";
 
 // Primo statement: lo stile salvato (specchio in localStorage) è su <html> prima di ogni altro lavoro,
 // così il primo paint non passa dal Classico. Il file delle impostazioni, caricato dopo, vince.
@@ -133,24 +134,11 @@ interface RisultatoCompilazione {
 // guasto del frontend non si traduce in una finestra nera silenziosa: almeno lo
 // si vede e lo si può diagnosticare. Registrata per prima, prima di ogni altra
 // inizializzazione, per catturare anche errori durante la creazione dell'editor.
-function mostraErroreFatale(messaggio: string): void {
-  const corpo = document.body ?? document.documentElement;
-  let box = document.getElementById("errore-fatale");
-  if (box === null) {
-    box = document.createElement("div");
-    box.id = "errore-fatale";
-    box.setAttribute(
-      "style",
-      "position:fixed;inset:0;z-index:99999;background:#2a0a0a;color:#f5b5b5;" +
-        "font:13px/1.5 ui-monospace,monospace;padding:16px;white-space:pre-wrap;overflow:auto;",
-    );
-    corpo.appendChild(box);
-  }
-  box.textContent = `Errore nel frontend (vedi DevTools per i dettagli):\n\n${messaggio}`;
-}
-
+// Il riquadro (con «Chiudi» ed Esc) è in `errorefatale.ts`. Nessun preventDefault:
+// l'errore resta anche nella console di DevTools.
 window.addEventListener("error", (ev: ErrorEvent): void => {
   mostraErroreFatale(
+    document,
     `${ev.message}\n  in ${ev.filename}:${ev.lineno}:${ev.colno}` +
       (ev.error?.stack ? `\n\n${ev.error.stack}` : ""),
   );
@@ -158,6 +146,7 @@ window.addEventListener("error", (ev: ErrorEvent): void => {
 window.addEventListener("unhandledrejection", (ev: PromiseRejectionEvent): void => {
   const motivo = ev.reason as { stack?: string } | string | undefined;
   mostraErroreFatale(
+    document,
     typeof motivo === "object" && motivo?.stack ? motivo.stack : String(motivo),
   );
 });
