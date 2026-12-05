@@ -188,8 +188,11 @@ async fn apri_file(
             // risoluzione file fratelli di un altro progetto) anche se
             // `apri_progetto` per QUESTO file è fallito. Rende il ripiego
             // deterministico: sempre "documento singolo, nessuna radice".
+            //
+            // SEC-001: la cartella del file non è una cartella-progetto scelta
+            // dall'utente; resta fidata solo per un file del progetto aperto.
             if guida
-                .apri_progetto(radice.to_path_buf(), entrypoint_relativo, &contenuto)
+                .apri_cartella_del_file(radice.to_path_buf(), entrypoint_relativo, &contenuto)
                 .is_err()
             {
                 guida.chiudi_progetto();
@@ -1162,7 +1165,7 @@ async fn nuovo_da_template(
         {
             // W-001: recupero da lock avvelenato (vedi commento in `compila`).
             let mut guida = mondo.lock().unwrap_or_else(|e| e.into_inner());
-            guida.apri_progetto(dir_progetto, &entrypoint_relativo, &contenuto)?;
+            guida.apri_progetto_fidato(dir_progetto, &entrypoint_relativo, &contenuto)?;
         }
         // Lock del World già rilasciato (mai annidare): il contenuto consegnato
         // all'editor è la base vera per `osserva_documento`.
@@ -1279,7 +1282,7 @@ async fn apri_cartella(
         {
             // W-001: recupero da lock avvelenato (vedi commento in `compila`).
             let mut guida = mondo.lock().unwrap_or_else(|e| e.into_inner());
-            guida.apri_progetto(radice, &entrypoint_relativo, &contenuto)?;
+            guida.apri_progetto_fidato(radice, &entrypoint_relativo, &contenuto)?;
         }
         // Lock del World già rilasciato (mai annidare): il contenuto consegnato
         // all'editor è la base vera per `osserva_documento`.
@@ -1518,9 +1521,10 @@ async fn converti_md_a_typst(
 
 /// Opzioni md→Typst per il documento aperto: il Typst grezzo `{=typst}` (che può
 /// contenere `#read`/`#include`) vale solo per i `.md` dentro la radice del
-/// progetto aperto; un file esterno, scaricato o non salvato lo vede come codice
-/// letterale. I due lock (stato dell'osservazione, World) sono presi uno alla
-/// volta, mai insieme.
+/// progetto aperto (cartella scelta dall'utente, non la cartella di un file
+/// aperto da solo: SEC-001); un file esterno, scaricato o non salvato lo vede
+/// come codice letterale. I due lock (stato dell'osservazione, World) sono presi
+/// uno alla volta, mai insieme.
 fn opzioni_md_del_documento(
     stato: &osservatore::Condiviso,
     mondo: &Arc<Mutex<EditorWorld>>,
@@ -1528,7 +1532,7 @@ fn opzioni_md_del_documento(
     let documento = typst_core::sorveglianza::blocca(stato).doc.clone();
     let radice = {
         let guida = mondo.lock().unwrap_or_else(|e| e.into_inner());
-        guida.radice_progetto().map(Path::to_path_buf)
+        guida.radice_progetto_fidata().map(Path::to_path_buf)
     };
     typst_core::opzioni_md_per_documento(documento.as_deref(), radice.as_deref())
 }

@@ -395,6 +395,11 @@ pub struct EditorWorld {
     /// file creato dopo o la rete tornata si vedono al «Compila» successivo.
     /// Atomico perché `World::source`/`World::file` ricevono `&self`.
     errore_di_caricamento: AtomicBool,
+    /// `true` se la radice è una cartella-progetto scelta dall'utente
+    /// ([`Self::apri_progetto_fidato`]) e non solo la cartella di un file
+    /// aperto da solo (SEC-001): decide se un `.md` può eseguire `{=typst}`.
+    /// Sta nel World, sotto lo stesso lock della radice: cambiano insieme.
+    progetto_fidato: bool,
 }
 
 impl EditorWorld {
@@ -421,6 +426,7 @@ impl EditorWorld {
             ultimo_documento: None,
             ultimo_indice: Vec::new(),
             errore_di_caricamento: AtomicBool::new(false),
+            progetto_fidato: false,
         }
     }
 
@@ -485,6 +491,44 @@ impl EditorWorld {
         // diverso: FileId e offset non sono più coerenti col nuovo main.
         self.ultimo_documento = None;
         self.ultimo_indice = Vec::new();
+        // Una radice qualunque non è fidata: lo diventa solo con
+        // `apri_progetto_fidato` (SEC-001).
+        self.progetto_fidato = false;
+        Ok(())
+    }
+
+    /// Come [`Self::apri_progetto`], per una cartella-progetto **scelta
+    /// dall'utente** («Apri cartella», nuovo progetto da modello): i `.md` sotto
+    /// la radice possono eseguire il Typst grezzo `{=typst}` (SEC-001).
+    pub fn apri_progetto_fidato(
+        &mut self,
+        radice: PathBuf,
+        entrypoint_relativo: &str,
+        contenuto: &str,
+    ) -> Result<(), String> {
+        self.apri_progetto(radice, entrypoint_relativo, contenuto)?;
+        self.progetto_fidato = true;
+        Ok(())
+    }
+
+    /// Aggancia la cartella `radice` di un file aperto da solo (`apri_file`:
+    /// dialogo, recenti, trascinamento, riaggancio dopo «Salva con nome»).
+    /// La cartella resta fidata solo se il file sta sotto la radice fidata
+    /// agganciata finora (un file del progetto aperto, SEC-001); un file di
+    /// qualunque altra cartella (es. Download) non esegue `{=typst}`.
+    pub fn apri_cartella_del_file(
+        &mut self,
+        radice: PathBuf,
+        entrypoint_relativo: &str,
+        contenuto: &str,
+    ) -> Result<(), String> {
+        let file = radice.join(entrypoint_relativo);
+        let fidato = crate::conversione::file::md_dentro_il_progetto(
+            Some(&file),
+            self.radice_progetto_fidata(),
+        );
+        self.apri_progetto(radice, entrypoint_relativo, contenuto)?;
+        self.progetto_fidato = fidato;
         Ok(())
     }
 
@@ -517,6 +561,8 @@ impl EditorWorld {
         // appena chiuso: FileId e offset non sono più coerenti col nuovo main.
         self.ultimo_documento = None;
         self.ultimo_indice = Vec::new();
+        // `progetto_fidato` resta com'è: senza radice `radice_progetto_fidata`
+        // è comunque `None`, e ogni nuovo aggancio lo ridecide.
     }
 
     /// Radice (canonica) del progetto agganciato, se in modalità progetto.
@@ -530,6 +576,13 @@ impl EditorWorld {
             .radice_progetto
             .as_ref()
             .map(|r| r.canonica.as_path())
+    }
+
+    /// Come [`Self::radice_progetto`], ma solo se la radice è una
+    /// cartella-progetto fidata (vedi [`Self::apri_progetto_fidato`]): è la
+    /// radice da usare con `opzioni_md_per_documento` (SEC-001).
+    pub fn radice_progetto_fidata(&self) -> Option<&Path> {
+        self.radice_progetto().filter(|_| self.progetto_fidato)
     }
 
     /// Apre come documento un file **della cartella-progetto già agganciata**

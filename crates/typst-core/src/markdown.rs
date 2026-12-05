@@ -252,11 +252,19 @@ fn consuma_attributo(eventi: &[Event], da: usize) -> Option<(usize, String)> {
 }
 
 /// Traduce un commento HTML (`<!-- … -->`) in commento a blocco Typst.
+///
+/// Il lexer di Typst annida i commenti a blocco: ogni `/*` interno apre un
+/// livello, ogni `*/` ne chiude uno. Il contenuto non deve quindi contenere né
+/// `/*` né `*/`, e uno spazio separa il contenuto dai delimitatori: senza,
+/// `<!-- x /-->` diventerebbe `/* x /*/`, un commento che non si chiude e che un
+/// `*/` più avanti (anche dentro un blocco di codice) chiuderebbe, lasciando il
+/// resto come markup vivo (SEC-002). Non un commento di riga `//`: in linea
+/// richiederebbe un a capo, che chiude un titolo.
 fn commento_html_a_typst(html: &str) -> Option<String> {
     let t = html.trim();
     let interno = t.strip_prefix("<!--")?.strip_suffix("-->")?;
-    let interno = interno.replace("*/", "* /").replace("/*", "/ *");
-    Some(format!("/*{interno}*/"))
+    let interno = interno.trim().replace("*/", "* /").replace("/*", "/ *");
+    Some(format!("/* {interno} */"))
 }
 
 /// Stato di una lista Markdown aperta durante la conversione.
@@ -425,6 +433,7 @@ fn eventi_a_typst(eventi: &[Event], note: &HashMap<String, String>, opz: &Opzion
                         Some('-' | '+' | '.' | '0'..='9') => contesto_inizio_markup(&out),
                         _ => (false, false),
                     };
+                    proteggi_dopo_espressione(&mut out, testo);
                     out.push_str(&escapa_typst_ctx(testo, inizio, dopo_cifre));
                 }
             }
@@ -439,6 +448,9 @@ fn eventi_a_typst(eventi: &[Event], note: &HashMap<String, String>, opz: &Opzion
                     } else {
                         racchiudi_in_backtick_typst(codice, &mut out);
                     }
+                    // niente `proteggi_dopo_espressione`: qui prima c'è un raw
+                    // (non un'espressione) o Typst grezzo fidato, da riemettere
+                    // invariato insieme al testo che lo segue (round-trip)
                     out.push_str(&escapa_typst(&resto));
                     i = k;
                     continue;
@@ -686,6 +698,38 @@ fn escapa_typst(testo: &str) -> String {
         esito.push(c);
     }
     esito
+}
+
+/// Protegge il testo letterale che segue **subito** un'espressione generata
+/// (`#link(..)[..]`, `#strike[..]`, `#image(..)`, `#footnote[..]`, …): in
+/// markup il parser di Typst continua l'espressione con un `(` o `[` adiacente
+/// (chiamata), con `.` seguito da un identificatore (campo o metodo) e assorbe
+/// un `;` adiacente. Senza l'escape `[a](u).func()(read("f"))` di un Markdown
+/// non fidato diventerebbe una chiamata a `read` (SEC-002). `[` è già scappato
+/// da [`escapa_typst`]; qui si scappa il primo carattere se è `(`, `.` o `;`.
+///
+/// La decisione guarda `out` e non l'evento precedente: fra l'espressione e il
+/// testo possono stare eventi omessi (HTML in linea) o un testo spezzato in più
+/// eventi. Fine di un'espressione = `]` non scappato o `)`; un `)` di testo
+/// letterale dà solo un `\` in più, senza effetto visibile.
+fn proteggi_dopo_espressione(out: &mut String, testo: &str) {
+    let b = out.as_bytes();
+    let fine_espressione = match b.last() {
+        Some(b')') => true,
+        Some(b']') => {
+            b[..b.len() - 1]
+                .iter()
+                .rev()
+                .take_while(|&&c| c == b'\\')
+                .count()
+                % 2
+                == 0
+        }
+        _ => false,
+    };
+    if fine_espressione && testo.starts_with(['(', '.', ';']) {
+        out.push('\\');
+    }
 }
 
 /// Come [`escapa_typst`], ma protegge anche i marcatori di lista che il testo
