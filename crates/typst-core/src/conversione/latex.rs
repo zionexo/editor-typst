@@ -322,13 +322,19 @@ impl<'d> Rend<'d> {
 
     /// `false` = contesto fragile (titoli, didascalie): `\protect\footnote`.
     fn inline(&mut self, v: &[Inline], out: &mut String, fragile: bool) {
+        // Posizioni subito dopo ogni `\\` emesso (controllate a fine ciclo).
+        let mut dopo_a_capo = Vec::new();
         for i in v {
             match i {
                 Inline::Testo(t) => out.push_str(&esc(t)),
                 Inline::Spazio => out.push(' '),
                 // In una cella `tabular` `\\` chiuderebbe la riga: lì è uno spazio.
                 Inline::ACapo if self.in_cella => out.push(' '),
-                Inline::ACapo => out.push_str("\\\\ "),
+                Inline::ACapo => {
+                    out.push_str("\\\\");
+                    dopo_a_capo.push(out.len());
+                    out.push(' ');
+                }
                 Inline::Enfasi(x) => self.avvolto("\\emph", x, out, fragile),
                 Inline::Forte(x) => self.avvolto("\\textbf", x, out, fragile),
                 Inline::Barrato(x) => {
@@ -455,6 +461,14 @@ impl<'d> Rend<'d> {
                     }
                 }
                 Inline::Ancora(_) => {}
+            }
+        }
+        // `\\` legge un `[` seguente (anche dopo spazi) come argomento
+        // opzionale: il testo sparisce o la compilazione fallisce. Un gruppo
+        // vuoto lo impedisce. Inserimento dall'ultimo, per non spostare gli altri.
+        for p in dopo_a_capo.into_iter().rev() {
+            if out[p..].trim_start().starts_with('[') {
+                out.insert_str(p, "{}");
             }
         }
     }
