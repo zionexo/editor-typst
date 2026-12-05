@@ -421,7 +421,19 @@ fn eventi_a_typst(eventi: &[Event], note: &HashMap<String, String>, opz: &Opzion
                     (false, false) => '_',
                 });
             }
-            Event::Start(tag) => avvia_tag_md(tag.clone(), &mut out, &mut liste_ordinate),
+            Event::Start(tag) => {
+                // Paragrafo della voce genitrice dopo una sotto-lista stretta:
+                // l'ultima voce annidata non finisce con un a capo, e senza
+                // separazione il paragrafo si attaccherebbe al suo testo.
+                if matches!(tag, Tag::Paragraph)
+                    && i > 0
+                    && matches!(eventi[i - 1], Event::End(TagEnd::List(_)))
+                    && !out.chars().last().is_some_and(typst_syntax::is_newline)
+                {
+                    out.push_str("\n\n");
+                }
+                avvia_tag_md(tag.clone(), &mut out, &mut liste_ordinate)
+            }
             Event::End(fine) => chiudi_tag_md(*fine, &mut out, &mut liste_ordinate),
             Event::Text(testo) => {
                 if dentro_codice {
