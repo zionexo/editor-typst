@@ -109,6 +109,7 @@ import {
   type FormatoEsportazione,
 } from "./opzioniesporta";
 import { mostraErroreFatale } from "./errorefatale";
+import { avvolgiSostituzioni } from "./sostituzioni";
 
 // Primo statement: lo stile salvato (specchio in localStorage) è su <html> prima di ogni altro lavoro,
 // così il primo paint non passa dal Classico. Il file delle impostazioni, caricato dopo, vince.
@@ -380,23 +381,16 @@ const editor: Editor = creaEditor(
 // E6: ogni sostituzione (anche con testo identico, es. riapertura dello stesso file) fa
 // crescere `generazioneDocumento`; dopo, a testo già nuovo, il pannello Strumenti rilegge
 // Pagina ed Equazioni se sono aperte. Le battute non passano da qui.
+// D1-bis: `avvolgiSostituzioni` inoltra anche `azzeraAnnullamento` (ricarica da disco).
 let generazioneDocumento = 0;
-{
-  const impostaOrig = editor.imposta;
-  const sostituisciOrig = editor.sostituisci;
-  editor.imposta = (testo: string) => {
-    reagisciASostituzione(ciclo, editor.testo(), testo);
-    impostaOrig(testo);
+avvolgiSostituzioni(
+  editor,
+  (testo) => reagisciASostituzione(ciclo, editor.testo(), testo),
+  () => {
     generazioneDocumento++;
     pannelloStrumenti?.aggiorna();
-  };
-  editor.sostituisci = (testo: string) => {
-    reagisciASostituzione(ciclo, editor.testo(), testo);
-    sostituisciOrig(testo);
-    generazioneDocumento++;
-    pannelloStrumenti?.aggiorna();
-  };
-}
+  },
+);
 
 gestoreFile = creaGestoreFile(
   editor,
