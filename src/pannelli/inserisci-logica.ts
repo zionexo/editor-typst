@@ -141,10 +141,33 @@ export function generaFigura(
   return "codice" in r ? r.codice : null;
 }
 
-/** Equazione in linea (`$x$`) o visualizzata (`$ x $`); rifiuta un `$` nel testo. */
+/**
+ * Motivo per cui un testo di math romperebbe il documento, o `null`: un commento (`//`, `/*`)
+ * si mangia il resto della riga e il `$` finale, un `\` finale escapa il `$` di chiusura, una
+ * virgoletta non chiusa apre una stringa senza fine. `//` dentro una stringa (`"http://x"`) va bene.
+ */
+export function erroreMath(t: string): string | null {
+  let inStringa = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === "\\") {
+      if (i === t.length - 1) {
+        return "non può finire con \\";
+      }
+      i++; // il carattere escapato non conta
+    } else if (c === '"') {
+      inStringa = !inStringa;
+    } else if (!inStringa && c === "/" && (t[i + 1] === "/" || t[i + 1] === "*")) {
+      return "non sono ammessi commenti (// o /*)";
+    }
+  }
+  return inStringa ? "virgolette non chiuse" : null;
+}
+
+/** Equazione in linea (`$x$`) o visualizzata (`$ x $`); rifiuta un `$` nel testo e i casi di `erroreMath`. */
 export function generaEquazione(testo: string, visualizzata: boolean): string | null {
   const t = testo.trim();
-  if (t.includes("$") || /[\r\n]/.test(t)) {
+  if (t.includes("$") || /[\r\n]/.test(t) || erroreMath(t) !== null) {
     return null;
   }
   return visualizzata ? `$ ${t} $\n` : `$${t}$`;

@@ -127,7 +127,7 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
   function inserisciFormula(pulsantePremuto: HTMLElement): void {
     const codice = generaFormula(formula, { visualizzata, etichetta });
     if (codice === null) {
-      segnala(pulsantePremuto, "Formula non inserita.", "Formula vuota o non valida: niente $, e l'etichetta deve iniziare con una lettera");
+      segnala(pulsantePremuto, "Formula non inserita.", "Formula vuota o non valida: niente $, commenti (// o /*), virgolette non chiuse o \\ finale. L'etichetta deve iniziare con una lettera e richiede «Su una riga propria»");
       return;
     }
     applicaPiano(pianoInserimento(opz.testoEditor(), opz.selezione(), codice, [...pacchettiUsati]));

@@ -300,7 +300,12 @@ function disescapa(t: string): string {
 /** Escapa i caratteri speciali del contenuto Typst (markup) con la barra rovesciata. */
 export function escapaContenuto(t: string): string {
   // Anche «/»: una didascalia con `//` o `/*` diventerebbe un commento Typst e romperebbe la riga.
-  return t.replace(/[\\#$*_@<>`~[\]"'=/]/g, "\\$&").replace(/\r?\n/g, " ");
+  // Poi un marcatore di lista a inizio testo (`- `, `+ `, `1. `): Typst lo legge come lista anche
+  // dentro `[..]`. Solo se segue uno spazio: `-5` è il segno meno e `\-5` cambierebbe la resa.
+  return t
+    .replace(/[\\#$*_@<>`~[\]"'=/]/g, "\\$&")
+    .replace(/\r?\n/g, " ")
+    .replace(/^(\s*)(?=(?:[-+]|\d+\.)\s)/, "$1\\");
 }
 
 /** Legge lo stato dei controlli da una regola trovata (o dai valori vuoti se manca). */

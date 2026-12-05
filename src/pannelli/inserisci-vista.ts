@@ -120,7 +120,7 @@ export function creaVistaInserisci(opz: OpzioniVistaInserisci): VistaInserisci {
             casella(equazione.visualizzata, "Su una riga propria", (v) => (equazione.visualizzata = v)),
           ],
           genera: () => generaEquazione(equazione.testo, equazione.visualizzata),
-          errore: "La formula non può contenere $ né andare a capo",
+          errore: "La formula non può contenere $, a capo, commenti (// o /*), virgolette non chiuse né finire con \\",
         };
       case "riferimento": {
         const etichette = etichetteNelTesto(opz.testoEditor());

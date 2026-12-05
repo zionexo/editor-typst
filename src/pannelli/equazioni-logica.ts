@@ -5,7 +5,7 @@
  * `equazioni.check.ts`. Contratto in `DECISIONI.md` («Strumento «Equazioni»»).
  */
 
-import { etichettaValida } from "./inserisci-logica.ts";
+import { erroreMath, etichettaValida } from "./inserisci-logica.ts";
 import type { Cambio } from "./strumenti-logica";
 
 // ---- Pacchetti ----
@@ -236,8 +236,9 @@ export function valoriIniziali(s: Struttura): Record<string, string> {
 
 /**
  * Codice matematico della struttura, o un messaggio di errore. Un campo vuoto non
- * facoltativo, un `$` o un a capo in qualsiasi campo, un intero fuori intervallo o una
- * scelta non ammessa invalidano il risultato.
+ * facoltativo, un `$` o un a capo in qualsiasi campo, i casi di `erroreMath` (commenti,
+ * `\` finale, virgolette non chiuse), un intero fuori intervallo o una scelta non ammessa
+ * invalidano il risultato.
  */
 export function generaStruttura(
   s: Struttura,
@@ -248,6 +249,10 @@ export function generaStruttura(
     const t = (valori[c.id] ?? "").trim();
     if (/[$\r\n]/.test(t)) {
       return { errore: `«${c.etichetta}»: non sono ammessi $ né a capo` };
+    }
+    const problema = erroreMath(t);
+    if (problema !== null) {
+      return { errore: `«${c.etichetta}»: ${problema}` };
     }
     if (t === "" && c.facoltativo !== true) {
       return { errore: `«${c.etichetta}» è obbligatorio` };
@@ -275,11 +280,15 @@ export interface OpzioniFormula {
   etichetta: string;
 }
 
-/** `$ formula $ <etichetta>` (visualizzata) o `$formula$` (in linea); `null` se non valida. */
+/**
+ * `$ formula $ <etichetta>` (visualizzata) o `$formula$` (in linea); `null` se non valida.
+ * In linea l'etichetta si rifiuta: Typst non numera le formule in linea, e `@etichetta`
+ * mostrerebbe il numero della formula visualizzata precedente (provato con typst 0.15).
+ */
 export function generaFormula(formula: string, opz: OpzioniFormula): string | null {
   const f = formula.trim();
   const e = opz.etichetta.trim();
-  if (f === "" || f.includes("$") || (e !== "" && !etichettaValida(e))) {
+  if (f === "" || f.includes("$") || erroreMath(f) !== null || (e !== "" && (!opz.visualizzata || !etichettaValida(e)))) {
     return null;
   }
   if (!opz.visualizzata) {
