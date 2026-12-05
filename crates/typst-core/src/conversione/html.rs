@@ -120,6 +120,19 @@ fn id_da_etichetta(e: &str) -> String {
 pub(crate) fn url_sicuro(u: &str) -> Option<&str> {
     let u = u.trim();
     let normalizzato: String = u.chars().filter(|c| *c > ' ' && *c != '\u{7f}').collect();
+    // PEN-001: due separatori iniziali (`//host`, `\\host`, `/\host`, `\/host`)
+    // indicano un host senza schema. Da un HTML aperto dal disco il browser li
+    // risolve in `file://host/…` e Windows apre una connessione SMB verso
+    // `host`. Il controllo vale sulla forma normalizzata: il browser toglie
+    // spazi e controlli ai bordi e tab/a capo ovunque. Salta anche i controlli
+    // C1, che `url_latex` toglie prima di scrivere `\href`.
+    let mut inizio = normalizzato.chars().filter(|c| !c.is_control());
+    if matches!(
+        (inizio.next(), inizio.next()),
+        (Some('/' | '\\'), Some('/' | '\\'))
+    ) {
+        return None;
+    }
     let fine_schema = normalizzato.find([':', '/', '?', '#']);
     match fine_schema {
         Some(i) if normalizzato.as_bytes()[i] == b':' => {
