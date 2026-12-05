@@ -9,7 +9,7 @@
  * CSP di produzione, come il posizionamento dei popover).
  */
 
-import { campoForm, el, pulsante } from "./dom";
+import { campoForm, creaErroreScheda, el, pulsante } from "./dom";
 import {
   ETICHETTE_FORMATI,
   FORMATI,
@@ -58,13 +58,19 @@ export function creaVistaPagina(opz: OpzioniVistaPagina): VistaPagina {
 
   const margineValido = (t: string): boolean => normalizzaLunghezza(t) !== null;
 
+  // Errore di validazione accanto al pulsante (E8, come nel Gantt); si nasconde a ogni ridisegno.
+  const errore = creaErroreScheda();
+
   function applica(): void {
     const y = normalizzaLunghezza(testoY);
     const x = normalizzaLunghezza(testoX);
     if (y === null || x === null) {
-      opz.onAvviso("Margine non valido: usa un numero e un'unità (cm, mm, pt, in)");
+      const messaggio = "Margine non valido: usa un numero e un'unità (cm, mm, pt, in)";
+      errore.mostra(`⚠ Impostazioni non applicate. ${messaggio}`);
+      opz.onAvviso(messaggio);
       return;
     }
+    errore.nascondi();
     const esito = scriviPagina(opz.testoEditor(), { ...stato, margineY: y, margineX: x });
     if (esito === null) {
       opz.onAvviso("Niente da applicare: il documento usa già le impostazioni predefinite");
@@ -77,6 +83,7 @@ export function creaVistaPagina(opz: OpzioniVistaPagina): VistaPagina {
   }
 
   function elementi(): HTMLElement[] {
+    errore.nascondi();
     const fuori: HTMLElement[] = [opz.indietro(), el("h3", "str-titolo", "Pagina")];
 
     // Foglio in scala
@@ -221,6 +228,7 @@ export function creaVistaPagina(opz: OpzioniVistaPagina): VistaPagina {
 
     aggiornaFoglio();
     fuori.push(
+      errore.el,
       pulsante("Applica al documento", "str-primario", applica),
       pulsante("Rileggi dal documento", "str-link", () => {
         carica();

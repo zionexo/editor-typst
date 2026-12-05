@@ -5,7 +5,7 @@
  * posizione del cursore. I valori dei campi restano fra un ridisegno e l'altro.
  */
 
-import { campoForm, el, pulsante } from "./dom";
+import { campoForm, creaErroreScheda, el, pulsante } from "./dom";
 import {
   COLONNE_MAX,
   RIGHE_MAX,
@@ -177,13 +177,18 @@ export function creaVistaInserisci(opz: OpzioniVistaInserisci): VistaInserisci {
 
     const m = modulo();
     fuori.push(...m.campi);
+    // Errore di validazione accanto al pulsante (E8, come nel Gantt).
+    const errore = creaErroreScheda();
     fuori.push(
+      errore.el,
       pulsante("Inserisci nel documento", "str-primario", () => {
         const codice = m.genera();
         if (codice === null) {
+          errore.mostra(`⚠ Niente inserito. ${m.errore}`);
           opz.onAvviso(m.errore);
           return;
         }
+        errore.nascondi();
         opz.inserisci(codice);
       }),
       el(

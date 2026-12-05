@@ -5,7 +5,7 @@
  * si aggiunge in cima al documento solo se manca. Logica in `grafici-logica.ts`.
  */
 
-import { campoForm, el, pulsante } from "./dom";
+import { campoForm, creaErroreScheda, el, pulsante } from "./dom";
 import { PACCHETTI, pianoInserimento, type PianoInserimento } from "./equazioni-logica";
 import {
   MOTORI_GRAFICO,
@@ -56,23 +56,32 @@ export function creaVistaGrafici(opz: OpzioniVistaGrafici): VistaGrafici {
     return campoForm(etichetta, i, id);
   }
 
+  // Errore di validazione accanto al pulsante (E8, come nel Gantt); si nasconde a ogni ridisegno.
+  const errore = creaErroreScheda();
+  const segnala = (messaggio: string): void => {
+    errore.mostra(`⚠ Grafico non inserito. ${messaggio}`);
+    opz.onAvviso(messaggio);
+  };
+
   function inserisci(): void {
     const analisi = analizzaTabella(tabella);
     if ("errore" in analisi) {
-      opz.onAvviso(analisi.errore);
+      segnala(analisi.errore);
       return;
     }
     const codice = generaGrafico(analisi.dati, o);
     if (codice === null) {
-      opz.onAvviso("L'etichetta deve iniziare con una lettera (es. fig:andamento)");
+      segnala("L'etichetta deve iniziare con una lettera (es. fig:andamento)");
       return;
     }
+    errore.nascondi();
     const piano = pianoInserimento(opz.testoEditor(), opz.selezione(), codice, MOTORI_GRAFICO.find((m) => m.id === o.motore)?.pacchetti ?? ["lilaq"]);
     opz.sostituisci(piano.cambi, piano.selezione);
     opz.onAvviso("Grafico inserito");
   }
 
   function elementi(): HTMLElement[] {
+    errore.nascondi();
     const fuori: HTMLElement[] = [opz.indietro(), el("h3", "str-titolo", "Grafici")];
 
     // Dati
@@ -152,6 +161,7 @@ export function creaVistaGrafici(opz: OpzioniVistaGrafici): VistaGrafici {
       riga,
       testo(o.didascalia, "str-gr-didascalia", "Didascalia (crea una figura)", (v) => (o.didascalia = v)),
       testo(o.etichetta, "str-gr-etichetta", "Etichetta (per citarla)", (v) => (o.etichetta = v), "fig:andamento"),
+      errore.el,
       pulsante("Inserisci nel documento", "str-primario", inserisci),
       el("p", "str-descrizione", "Il grafico va alla posizione del cursore."),
     );

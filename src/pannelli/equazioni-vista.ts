@@ -6,7 +6,7 @@
  * nella stessa transazione dell'inserimento. La logica sta in `equazioni-logica.ts`.
  */
 
-import { campoForm, el, pulsante } from "./dom";
+import { campoForm, creaErroreScheda, el, pulsante } from "./dom";
 import {
   PACCHETTI,
   STRUTTURE,
@@ -102,10 +102,19 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
     });
   }
 
-  function aggiungiAllaFormula(s: Struttura): void {
+  // Errore di validazione (E8, come nel Gantt): un solo paragrafo per la scheda, spostato subito
+  // prima del pulsante premuto (i tre pulsanti che convalidano sono lontani). Si nasconde a ogni ridisegno.
+  const errore = creaErroreScheda();
+  const segnala = (pulsantePremuto: HTMLElement, esito: string, messaggio: string): void => {
+    pulsantePremuto.before(errore.el);
+    errore.mostra(`⚠ ${esito} ${messaggio}`);
+    opz.onAvviso(messaggio);
+  };
+
+  function aggiungiAllaFormula(s: Struttura, pulsantePremuto: HTMLElement): void {
     const r = generaStruttura(s, valori);
     if ("errore" in r) {
-      opz.onAvviso(r.errore);
+      segnala(pulsantePremuto, "Struttura non aggiunta.", r.errore);
       return;
     }
     formula = formula.trim() === "" ? r.codice : `${formula.trimEnd()} ${r.codice}`;
@@ -115,10 +124,10 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
     opz.ridisegna();
   }
 
-  function inserisciFormula(): void {
+  function inserisciFormula(pulsantePremuto: HTMLElement): void {
     const codice = generaFormula(formula, { visualizzata, etichetta });
     if (codice === null) {
-      opz.onAvviso("Formula vuota o non valida: niente $, e l'etichetta deve iniziare con una lettera");
+      segnala(pulsantePremuto, "Formula non inserita.", "Formula vuota o non valida: niente $, e l'etichetta deve iniziare con una lettera");
       return;
     }
     applicaPiano(pianoInserimento(opz.testoEditor(), opz.selezione(), codice, [...pacchettiUsati]));
@@ -129,10 +138,10 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
     opz.ridisegna();
   }
 
-  function inserisciLatex(): void {
+  function inserisciLatex(pulsantePremuto: HTMLElement): void {
     const codice = generaMitex(latex, latexInLinea);
     if (codice === null) {
-      opz.onAvviso("Scrivi la formula LaTeX (senza il carattere ` )");
+      segnala(pulsantePremuto, "Formula non inserita.", "Scrivi la formula LaTeX (senza il carattere ` )");
       return;
     }
     applicaPiano(pianoInserimento(opz.testoEditor(), opz.selezione(), codice, ["mitex"]));
@@ -154,6 +163,7 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
   }
 
   function elementi(): HTMLElement[] {
+    errore.nascondi();
     const fuori: HTMLElement[] = [opz.indietro(), el("h3", "str-titolo", "Equazioni")];
     const s = strutturaPerId(strutturaId) ?? STRUTTURE[0];
 
@@ -183,7 +193,8 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
         el("p", "str-descrizione", `Usa il pacchetto ${s.pacchetto} (si scarica alla prima compilazione; serve la rete).`),
       );
     }
-    fuori.push(pulsante("Aggiungi alla formula", "str-secondario", () => aggiungiAllaFormula(s)));
+    const aggiungi = pulsante("Aggiungi alla formula", "str-secondario", () => aggiungiAllaFormula(s, aggiungi));
+    fuori.push(aggiungi);
 
     // 2. Formula
     fuori.push(el("h3", "str-titolo", "Formula"));
@@ -210,7 +221,8 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
         el("p", "str-descrizione", `Aggiungerà l'import di: ${[...pacchettiUsati].join(", ")} (se manca nel documento).`),
       );
     }
-    fuori.push(pulsante("Inserisci nel documento", "str-primario", inserisciFormula));
+    const inserisci = pulsante("Inserisci nel documento", "str-primario", () => inserisciFormula(inserisci));
+    fuori.push(inserisci);
 
     // 3. Da LaTeX
     const dettagli = el("details", "str-dettagli");
@@ -223,10 +235,11 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
     l.addEventListener("input", () => {
       latex = l.value;
     });
+    const inserisciL = pulsante("Inserisci formula LaTeX", "str-secondario", () => inserisciLatex(inserisciL));
     dettagli.append(
       campoForm("Formula LaTeX", l, "str-eq-latex"),
       casella(latexInLinea, "Nel testo (non su una riga propria)", (v) => (latexInLinea = v)),
-      pulsante("Inserisci formula LaTeX", "str-secondario", inserisciLatex),
+      inserisciL,
     );
     fuori.push(dettagli);
 

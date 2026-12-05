@@ -9,7 +9,7 @@
  * clic non si perdono.
  */
 
-import { campoForm, el, pulsante } from "./dom";
+import { campoForm, creaErroreScheda, el, pulsante } from "./dom";
 import { PACCHETTI, pianoInserimento, type PianoInserimento } from "./equazioni-logica";
 import {
   ARCHI_MAX,
@@ -206,12 +206,17 @@ export function creaVistaFlusso(opz: OpzioniVistaFlusso): VistaFlusso {
       return riga;
     };
 
+    // Errore di validazione accanto al pulsante (E8, come nel Gantt).
+    const errore = creaErroreScheda();
+
     const inserisci = (): void => {
       const esito = generaFlusso(nodi, archi, o);
       if ("errore" in esito) {
+        errore.mostra(`⚠ Diagramma non inserito. ${esito.errore}`);
         opz.onAvviso(esito.errore);
         return;
       }
+      errore.nascondi();
       const piano = pianoInserimento(opz.testoEditor(), opz.selezione(), esito.codice, ["diagraph"]);
       opz.sostituisci(piano.cambi, piano.selezione);
       opz.onAvviso("Diagramma di flusso inserito");
@@ -280,6 +285,7 @@ export function creaVistaFlusso(opz: OpzioniVistaFlusso): VistaFlusso {
       el("h3", "str-titolo", "Diagramma"),
       menu<Direzione>(o.direzione, DIREZIONI, "str-fl-direzione", "Direzione", (v) => (o.direzione = v)),
       campoForm("Larghezza in % della pagina (vuota = naturale)", larghezza, "str-fl-larghezza"),
+      errore.el,
       conId(pulsante("Inserisci nel documento", "str-primario", inserisci), "str-fl-inserisci"),
       conId(pulsante("Carica un esempio", "str-link", () => void caricaEsempio()), "str-fl-esempio"),
       el(

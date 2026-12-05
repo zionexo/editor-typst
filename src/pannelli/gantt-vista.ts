@@ -9,7 +9,7 @@
  * fuoco e i clic non si perdono.
  */
 
-import { campoForm, el, pulsante } from "./dom";
+import { campoForm, creaErroreScheda, el, pulsante } from "./dom";
 import { PACCHETTI, pianoInserimento, type PianoInserimento } from "./equazioni-logica";
 import {
   ANNO_MAX,
@@ -227,19 +227,16 @@ export function creaVistaGantt(opz: OpzioniVistaGantt): VistaGantt {
     };
 
     // Errore di validazione, ben visibile accanto al pulsante (la riga di stato si perde di vista).
-    const errore = el("p", "str-descrizione str-avviso");
-    errore.setAttribute("role", "alert");
-    errore.hidden = true;
+    const errore = creaErroreScheda();
 
     const inserisci = (): void => {
       const esito = generaGantt(attivita, pietre, o);
       if ("errore" in esito) {
-        errore.textContent = `⚠ Diagramma non inserito. ${esito.errore}`;
-        errore.hidden = false;
+        errore.mostra(`⚠ Diagramma non inserito. ${esito.errore}`);
         opz.onAvviso(esito.errore);
         return;
       }
-      errore.hidden = true;
+      errore.nascondi();
       const piano = pianoInserimento(opz.testoEditor(), opz.selezione(), esito.codice, ["gantt-newgen"]);
       opz.sostituisci(piano.cambi, piano.selezione);
       opz.onAvviso("Diagramma di Gantt inserito");
@@ -317,7 +314,7 @@ export function creaVistaGantt(opz: OpzioniVistaGantt): VistaGantt {
       data(o.a, "str-gt-a", "Mostra fino a (facoltativo)", (v) => (o.a = v)),
       testo(o.didascalia, "str-gt-didascalia", "Didascalia (crea una figura)", (v) => (o.didascalia = v)),
       testo(o.etichetta, "str-gt-etichetta", "Etichetta (per citarla)", (v) => (o.etichetta = v), (inp) => (inp.placeholder = "fig:piano")),
-      errore,
+      errore.el,
       conId(pulsante("Inserisci nel documento", "str-primario", inserisci), "str-gt-inserisci", "Inserisci il diagramma nel documento"),
       conId(pulsante("Carica un esempio", "str-link", () => void caricaEsempio()), "str-gt-esempio", "Carica un esempio nella scheda"),
       el(
