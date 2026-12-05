@@ -824,6 +824,15 @@ fn leggi_utente(cartella: &Path, id: &str) -> Result<Option<String>, ErroreModel
         Err(e) => return Err(io("lettura del modello", e)),
     }
     let reale = verifica_dentro(cartella, &percorso)?;
+    // Su filesystem senza distinzione di maiuscole `lettera.typ` apre anche
+    // `Lettera.typ`, che `elenca_con` scarta (id non valido): vale solo il file
+    // il cui nome reale ha esattamente l'id come radice, così elenco e uso
+    // coincidono. Su Windows `canonicalize` restituisce le maiuscole su disco.
+    // semplificazione: un collegamento interno alla cartella (`x.typ` → `y.typ`)
+    // risulta assente → se servisse, confrontare il nome letto da `read_dir`.
+    if reale.file_stem().and_then(|s| s.to_str()) != Some(id) {
+        return Ok(None);
+    }
     let file = std::fs::File::open(&reale).map_err(|e| io("apertura del modello", e))?;
     if !file
         .metadata()
@@ -996,6 +1005,14 @@ pub fn compila_modello_sistema(
     compila_con(cartella_modelli().as_deref(), id, valori, &oggi_iso())
 }
 
+/// Vero per i caratteri vietati in una riga di testata `// @…`: i caratteri di
+/// controllo (comprendono CR, LF, VT, FF, NEL) e LS/PS (`U+2028`, `U+2029`),
+/// che Typst tratta come a capo (vedi [`normalizza_a_capo`]). Typst leggerebbe
+/// il resto della riga come markup vivo, il parser dei modelli come commento.
+fn spezza_testata(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// Salva `sorgente` (con segnaposto `{{campo}}`) come modello utente e ne
 /// restituisce l'id (ricavato da `nome`). Stesso id di un integrato: il modello
 /// utente lo sostituisce senza conferma. Stesso id di un modello **utente**
@@ -1021,8 +1038,8 @@ pub fn salva_come_modello(
     if nome.is_empty() || nome.chars().count() > MAX_NOME_MODELLO {
         return invalido("il nome deve avere da 1 a 80 caratteri");
     }
-    if nome.chars().any(char::is_control) {
-        return invalido("il nome non può contenere caratteri di controllo");
+    if nome.chars().any(spezza_testata) {
+        return invalido("il nome non può contenere caratteri di controllo o a capo");
     }
     if let Some(p) = pagine {
         if !(1..=9999).contains(&p) {
@@ -1057,7 +1074,7 @@ pub fn salva_come_modello(
     }
     let descrizione: String = descrizione
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if spezza_testata(c) { ' ' } else { c })
         .collect();
     let mut contenuto = format!("// @modello: {nome}\n");
     if !descrizione.trim().is_empty() {
