@@ -45,6 +45,8 @@ pub(crate) struct Rend<'d> {
     /// Quante voci di lista (`itemize`/`enumerate`/`description`) sono aperte:
     /// lì un ambiente flottante (`figure`, `table`) non è ammesso.
     in_lista: usize,
+    /// Il documento ha un sommario (`#outline()` → `\tableofcontents`).
+    con_indice: bool,
 }
 
 /// Escape LaTeX per testo ordinario.
@@ -177,11 +179,47 @@ impl<'d> Rend<'d> {
             formule_ripiego: 0,
             in_cella: false,
             in_lista: 0,
+            con_indice: doc.blocchi.iter().any(|b| matches!(b, Blocco::Indice)),
         }
     }
 
     fn avvisa(&mut self, m: String) {
         self.avvisi.aggiungi(m);
+    }
+
+    /// S8: avvisa per ogni carattere non ASCII rimasto in una formula LaTeX
+    /// fuori da `\text{…}` (lì `inputenc` lo accetta): in modo matematico
+    /// `pdflatex` lo rifiuta senza `unicode-math`. Uno per simbolo (gli
+    /// avvisi sono deduplicati); la formula non cambia.
+    fn avvisa_unicode_math(&mut self, tex: &str) {
+        let mut it = tex.chars();
+        while let Some(c) = it.next() {
+            match c {
+                '\\' if it.as_str().starts_with("text{") => {
+                    it.nth(4);
+                    // le graffe del testo sono scappate (`\{`, `\}`)
+                    let mut livello = 1;
+                    while livello > 0 {
+                        match it.next() {
+                            Some('\\') => {
+                                it.next();
+                            }
+                            Some('{') => livello += 1,
+                            Some('}') => livello -= 1,
+                            Some(_) => {}
+                            None => break,
+                        }
+                    }
+                }
+                '\\' => {
+                    it.next();
+                }
+                c if !c.is_ascii() => self.avvisa(format!(
+                    "math: simbolo «{c}» senza comando LaTeX, lasciato in Unicode: pdflatex lo rifiuta senza il pacchetto unicode-math"
+                )),
+                _ => {}
+            }
+        }
     }
 
     /// Comando che ridefinisce il titolo della bibliografia: `\refname` in
@@ -386,7 +424,9 @@ impl<'d> Rend<'d> {
                         // `&` e `\\` fuori da un ambiente di allineamento sono
                         // errori LaTeX: nella math in linea vengono tolti.
                         let m = senza_allineamenti(&f.m);
-                        let _ = write!(out, "${}$", math_latex(&m).replace('\n', " "));
+                        let tex = math_latex(&m);
+                        self.avvisa_unicode_math(&tex);
+                        let _ = write!(out, "${}$", tex.replace('\n', " "));
                     }
                 }
                 Inline::Nota(b) => {
@@ -590,16 +630,23 @@ impl<'d> Rend<'d> {
             } => {
                 let cmd = self.comando_titolo(*livello);
                 let numerato = numero.is_some();
-                let _ = write!(out, "\\{cmd}{}{{", if numerato { "" } else { "*" });
-                self.inline(contenuto, out, true);
-                out.push('}');
+                let mut testo = String::new();
+                self.inline(contenuto, &mut testo, true);
+                let _ = write!(out, "\\{cmd}{}{{{testo}}}", if numerato { "" } else { "*" });
+                // `\section*` non entra nel sommario: con `#outline()` la voce
+                // si aggiunge a mano (B8), con lo stesso testo del titolo.
+                let nel_sommario = !numerato && self.con_indice;
+                if !numerato && (nel_sommario || et.is_some()) {
+                    // `\section*` non avanza alcun contatore: `\phantomsection`
+                    // (hyperref) crea l'àncora a cui puntano la voce del
+                    // sommario e il `\label`, così `\hyperref[…]` non resta
+                    // «??». Il numero NON si cita.
+                    out.push_str("\\phantomsection");
+                }
+                if nel_sommario {
+                    let _ = write!(out, "\\addcontentsline{{toc}}{{{cmd}}}{{{testo}}}");
+                }
                 if let Some(e) = et {
-                    if !numerato {
-                        // `\section*` non avanza alcun contatore: `\phantomsection`
-                        // (hyperref) crea l'àncora a cui punta il `\label`, così
-                        // `\hyperref[…]` non resta «??». Il numero NON si cita.
-                        out.push_str("\\phantomsection");
-                    }
                     let _ = write!(out, "\\label{{{}}}", etichetta(e));
                 }
                 out.push_str("\n\n");
@@ -735,14 +782,12 @@ impl<'d> Rend<'d> {
                         let _ = writeln!(out, "\\label{{{}}}", etichetta(e));
                     }
                 }
+                let tex = math_latex(&formula.m);
+                self.avvisa_unicode_math(&tex);
                 if richiede_allineamento(&formula.m) {
-                    let _ = writeln!(
-                        out,
-                        "\\begin{{aligned}}\n{}\n\\end{{aligned}}",
-                        math_latex(&formula.m)
-                    );
+                    let _ = writeln!(out, "\\begin{{aligned}}\n{tex}\n\\end{{aligned}}");
                 } else {
-                    let _ = writeln!(out, "{}", math_latex(&formula.m));
+                    let _ = writeln!(out, "{tex}");
                 }
                 let _ = writeln!(out, "\\end{{{env}}}\n");
             }

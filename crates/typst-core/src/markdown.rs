@@ -2116,10 +2116,11 @@ fn escapa_md(testo: &str) -> String {
 /// Markdown di destinazione).
 fn escapa_char_md(c: char, out: &mut String) {
     // `&` sempre: un carattere decodificato da un escape non ha contesto, e
-    // potrebbe formare un'entità con il testo vicino
+    // potrebbe formare un'entità con il testo vicino. `~` sempre: con
+    // `ENABLE_STRIKETHROUGH` `~~b~~` tornerebbe barrato (S7)
     if matches!(
         c,
-        '\\' | '`' | '*' | '_' | '#' | '[' | ']' | '<' | '>' | '&'
+        '\\' | '`' | '*' | '_' | '#' | '[' | ']' | '<' | '>' | '&' | '~'
     ) {
         out.push('\\');
     }
