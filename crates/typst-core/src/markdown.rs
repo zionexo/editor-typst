@@ -304,6 +304,8 @@ fn eventi_a_typst(eventi: &[Event], note: &HashMap<String, String>, opz: &Opzion
     let mut lingua_codice: Option<String> = None;
     // Blocco ```{=typst}: il contenuto è Typst grezzo, da riemettere invariato.
     let mut codice_typst = false;
+    // Coda della riga corrente, per `contesto_inizio_markup` (vedi `CodaRiga`).
+    let mut coda_riga = CodaRiga::default();
 
     let mut i = 0;
     while i < eventi.len() {
@@ -432,9 +434,19 @@ fn eventi_a_typst(eventi: &[Event], note: &HashMap<String, String>, opz: &Opzion
                 {
                     out.push_str("\n\n");
                 }
+                // `Tag::List` e `TagEnd::Item` chiamano `rientra_voce`, che
+                // riscrive la fine di `out`: la coda letta va ricalcolata.
+                if matches!(tag, Tag::List(_)) {
+                    coda_riga = CodaRiga::default();
+                }
                 avvia_tag_md(tag.clone(), &mut out, &mut liste_ordinate)
             }
-            Event::End(fine) => chiudi_tag_md(*fine, &mut out, &mut liste_ordinate),
+            Event::End(fine) => {
+                if matches!(fine, TagEnd::Item) {
+                    coda_riga = CodaRiga::default();
+                }
+                chiudi_tag_md(*fine, &mut out, &mut liste_ordinate)
+            }
             Event::Text(testo) => {
                 if dentro_codice {
                     buffer_codice.push_str(testo);
@@ -442,7 +454,9 @@ fn eventi_a_typst(eventi: &[Event], note: &HashMap<String, String>, opz: &Opzion
                     // Inizio riga / inizio di content block: `-`, `+`, `N.` sono
                     // marcatori di lista in Typst e vanno protetti.
                     let (inizio, dopo_cifre) = match testo.chars().next() {
-                        Some('-' | '+' | '.' | '0'..='9') => contesto_inizio_markup(&out),
+                        Some('-' | '+' | '.' | '0'..='9') => {
+                            contesto_inizio_markup(coda_riga.aggiorna(&out))
+                        }
                         _ => (false, false),
                     };
                     proteggi_dopo_espressione(&mut out, testo);
@@ -651,6 +665,8 @@ fn chiudi_tag_md(fine: TagEnd, out: &mut String, liste_ordinate: &mut Vec<StatoL
 /// a capo sono quelli di Typst ([`typst_syntax::is_newline`]), così nessuna
 /// riga vista da Typst resta senza prefisso.
 ///
+/// Riscrive la parte finale di `out`: chi la chiama invalida la [`CodaRiga`].
+///
 /// semplificazione: un blocco ```` ```{=typst} ```` dentro una voce riceve
 /// lo stesso rientro, che cambia il testo di eventuali stringhe o raw
 /// multiriga al suo interno → per evitarlo servirebbe sapere quali righe
@@ -773,16 +789,55 @@ fn escapa_typst_ctx(testo: &str, a_inizio: bool, dopo_cifre: bool) -> String {
     base
 }
 
-/// Analizza la riga corrente di `out`: ritorna `(a_inizio, dopo_cifre)` per
-/// [`escapa_typst_ctx`]. I marcatori di lista che `md_a_typst` stesso ha
-/// appena scritto (`- `, `+ `, `N. `) contano come inizio, perché dopo di
-/// essi Typst riconosce una voce annidata.
-fn contesto_inizio_markup(out: &str) -> (bool, bool) {
-    let riga = out.rsplit('\n').next().unwrap_or("");
-    // Coda dopo l'ultimo `[` **non scappato** (apertura di un content block:
-    // `#link(..)[`, `#strong[`, cella di tabella, …): lì Typst riconosce i
-    // marcatori di lista come a inizio riga.
-    let coda = ultima_quadra_aperta(riga).map_or(riga, |p| &riga[p + 1..]);
+/// Inizio della coda della riga corrente di `out`: dopo l'ultimo `\n` o dopo
+/// l'ultimo `[` **non scappato** della riga (apertura di un content block:
+/// `#link(..)[`, `#strong[`, cella di tabella, …), dove Typst riconosce i
+/// marcatori di lista come a inizio riga.
+///
+/// [`CodaRiga::aggiorna`] legge solo i byte scritti dopo la chiamata
+/// precedente (S4): rileggere la riga dall'inizio a ogni testo costava O(n²)
+/// su un paragrafo che resta una riga sola. Vale quindi solo finché `out`
+/// cresce per aggiunte in coda: dopo [`rientra_voce`], che riscrive la parte
+/// finale di `out`, va invalidata con [`CodaRiga::default`].
+#[derive(Default)]
+struct CodaRiga {
+    /// `false` = da ricalcolare (all'inizio e dopo [`rientra_voce`]).
+    valida: bool,
+    /// Byte di `out` già letti.
+    letti: usize,
+    /// Posizione in `out` dove comincia la coda.
+    inizio: usize,
+}
+
+impl CodaRiga {
+    /// Coda della riga corrente di `out` (vedi [`CodaRiga`]).
+    fn aggiorna<'a>(&mut self, out: &'a str) -> &'a str {
+        if !self.valida {
+            // si riparte dall'inizio della riga, non del documento
+            self.inizio = out.rfind('\n').map_or(0, |p| p + 1);
+            self.letti = self.inizio;
+            self.valida = true;
+        }
+        let b = out.as_bytes();
+        for p in self.letti..b.len() {
+            // `[` non preceduto da un numero dispari di `\`
+            if b[p] == b'\n'
+                || (b[p] == b'['
+                    && b[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0)
+            {
+                self.inizio = p + 1;
+            }
+        }
+        self.letti = b.len();
+        &out[self.inizio..]
+    }
+}
+
+/// Analizza la coda della riga corrente di `out` (vedi [`CodaRiga`]): ritorna
+/// `(a_inizio, dopo_cifre)` per [`escapa_typst_ctx`]. I marcatori di lista che
+/// `md_a_typst` stesso ha appena scritto (`- `, `+ `, `N. `) contano come
+/// inizio, perché dopo di essi Typst riconosce una voce annidata.
+fn contesto_inizio_markup(coda: &str) -> (bool, bool) {
     let mut r = coda.trim_start();
     loop {
         if let Some(x) = r.strip_prefix("- ").or_else(|| r.strip_prefix("+ ")) {
@@ -798,14 +853,6 @@ fn contesto_inizio_markup(out: &str) -> (bool, bool) {
     }
     let dopo_cifre = !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit());
     (r.is_empty(), dopo_cifre)
-}
-
-/// Posizione dell'ultimo `[` non preceduto da un numero dispari di `\`.
-fn ultima_quadra_aperta(riga: &str) -> Option<usize> {
-    let b = riga.as_bytes();
-    (0..b.len()).rev().find(|&p| {
-        b[p] == b'[' && b[..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
-    })
 }
 
 /// `true` se un delimitatore `*`/`_` di enfasi aperto in `eventi[inizio]`
