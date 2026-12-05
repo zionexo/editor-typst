@@ -759,12 +759,12 @@ impl<'a> Costruttore<'a> {
 
     fn corpo_inline(&mut self, m: ast::Markup<'a>) -> Vec<Inline> {
         let b = self.sotto(|s| s.markup(m));
-        normalizza(appiattisci(b))
+        normalizza(appiattisci(b, &mut self.avvisi))
     }
 
     fn espr_inline(&mut self, e: ast::Expr<'a>) -> Vec<Inline> {
         let b = self.sotto_espr(e);
-        normalizza(appiattisci(b))
+        normalizza(appiattisci(b, &mut self.avvisi))
     }
 
     /// Contenuto di un argomento: blocco `[..]`, stringa o chiamata.
@@ -1556,7 +1556,7 @@ impl<'a> Costruttore<'a> {
                 attribuzione,
             });
         } else {
-            let mut v = appiattisci(corpo);
+            let mut v = appiattisci(corpo, &mut self.avvisi);
             if let Some(a) = attribuzione {
                 v.push(Inline::Testo(" — ".into()));
                 v.extend(a);
@@ -1897,7 +1897,15 @@ pub(crate) fn normalizza(v: Vec<Inline>) -> Vec<Inline> {
 }
 
 /// Appiattisce blocchi in una sequenza inline (per didascalie, celle, …).
-pub(crate) fn appiattisci(blocchi: Vec<Blocco>) -> Vec<Inline> {
+///
+/// I blocchi che non hanno una forma in linea sono omessi con un avviso in
+/// `avvisi` (uno per tipo: `Avvisi` toglie i duplicati).
+pub(crate) fn appiattisci(blocchi: Vec<Blocco>, avvisi: &mut Avvisi) -> Vec<Inline> {
+    let omesso = |avvisi: &mut Avvisi, cosa: &str| {
+        avvisi.aggiungi(format!(
+            "{cosa} dentro un contenuto in linea (cella di tabella, didascalia, titolo, …): parte omessa"
+        ));
+    };
     let mut out: Vec<Inline> = Vec::new();
     for b in blocchi {
         if !out.is_empty() {
@@ -1907,16 +1915,31 @@ pub(crate) fn appiattisci(blocchi: Vec<Blocco>) -> Vec<Inline> {
             Blocco::Paragrafo(v) => out.extend(v),
             Blocco::Titolo { contenuto, .. } => out.extend(contenuto),
             Blocco::Equazione { formula, .. } => out.push(Inline::Math(formula)),
-            Blocco::Citazione { corpo, .. } => out.extend(appiattisci(corpo)),
+            Blocco::Citazione {
+                corpo,
+                attribuzione,
+            } => {
+                if attribuzione.is_some() {
+                    omesso(avvisi, "attribuzione di una citazione");
+                }
+                out.extend(appiattisci(corpo, avvisi));
+            }
             Blocco::Lista { voci, .. } => {
                 for v in voci {
-                    out.extend(appiattisci(v));
+                    out.extend(appiattisci(v, avvisi));
                     out.push(Inline::Spazio);
                 }
             }
             Blocco::Immagine(i) => out.push(Inline::Immagine(i)),
             Blocco::Codice { testo, .. } => out.push(Inline::Codice(testo)),
-            _ => {}
+            Blocco::Figura { .. } => omesso(avvisi, "figura"),
+            Blocco::Tabella(_) => omesso(avvisi, "tabella"),
+            Blocco::Termini(_) => omesso(avvisi, "elenco di termini"),
+            Blocco::Bibliografia { .. } => omesso(avvisi, "bibliografia"),
+            Blocco::Indice => omesso(avvisi, "indice"),
+            // senza contenuto testuale: nulla da perdere. Il segnaposto nasce
+            // solo nel corpo di una figura, che ha già il suo avviso.
+            Blocco::Separatore | Blocco::SaltoPagina | Blocco::Segnaposto(_) => {}
         }
     }
     out
