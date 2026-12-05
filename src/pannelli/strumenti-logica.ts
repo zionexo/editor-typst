@@ -101,6 +101,21 @@ export function deveRileggere(vista: string, generazioneLetta: number, generazio
   return (vista === "pagina" || vista === "equazioni") && generazioneLetta !== generazioneCorrente;
 }
 
+/**
+ * E11: le viste che inseriscono codice Typst nel documento aperto (`#set page`,
+ * `#import`, `#gantt(...)`…). In un documento Markdown quel codice è testo sbagliato.
+ */
+const VISTE_CON_CODICE_TYPST: readonly string[] = ["pagina", "inserisci", "grafici", "gantt", "flusso", "equazioni"];
+
+/**
+ * E11: la vista è utilizzabile con questo tipo di documento? Nel Markdown no per le
+ * viste che inseriscono codice Typst; Modelli (crea un documento nuovo), «Salva come
+ * modello» e l'elenco restano. Con un tipo diverso da "markdown" tutto resta come prima.
+ */
+export function vistaDisponibile(vista: string, tipoDocumento: string): boolean {
+  return !(tipoDocumento === "markdown" && VISTE_CON_CODICE_TYPST.includes(vista));
+}
+
 /** Stato della vista Modelli: primo elenco in arrivo, primo elenco fallito, elenco disponibile. */
 export type StatoModelli = "caricamento" | "errore" | "pronto";
 

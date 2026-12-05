@@ -546,6 +546,7 @@ pannelloStrumenti = creaPannelloStrumenti({
   },
   testoEditor: () => editor.testo(),
   generazioneDocumento: () => generazioneDocumento,
+  tipoDocumento: () => tipoDocumento,
   inserisci: (testo) => editor.inserisci(testo),
   pagineDocumento: () => pagineUltimaCompilazione,
   selezione: () => editor.selezione(),
@@ -668,6 +669,9 @@ function onCambioTipo(tipo: TipoDocumento): void {
   tipoDocumento = tipo;
   editor.impostaTipo(tipo);
   aggiornaUiTipo();
+  // E11: le schede Strumenti che inseriscono codice Typst si spengono (o si chiudono) nel Markdown.
+  // Serve qui e non solo alla sostituzione del testo: «Salva con nome» in .md cambia il tipo senza sostituire.
+  pannelloStrumenti?.aggiorna();
 }
 
 /**

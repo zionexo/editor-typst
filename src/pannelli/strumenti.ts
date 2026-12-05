@@ -40,6 +40,7 @@ import {
   valoriDopoScelta,
   valoriIniziali,
   valoriPerCore,
+  vistaDisponibile,
   type Cambio,
   type CampoModello,
   type ModelloInfo,
@@ -85,6 +86,8 @@ export interface OpzioniStrumenti {
   testoEditor: () => string;
   /** Cresce a ogni sostituzione in blocco del documento (apertura, Nuovo, ricarica…), non alle battute. */
   generazioneDocumento: () => number;
+  /** Tipo del documento aperto ("typst" | "markdown"): nel Markdown le schede che inseriscono codice Typst sono spente (E11). */
+  tipoDocumento: () => string;
   /** Inserisce testo alla posizione del cursore (sostituisce la selezione). */
   inserisci: (testo: string) => void;
   /** Pagine dell'ultima compilazione (0 se sconosciuto). */
@@ -105,6 +108,7 @@ export interface PannelloStrumenti extends Pannello {
   /**
    * Da chiamare quando cambiano testo o selezione dell'editor, e dopo una sostituzione del
    * documento: «Salva come modello» si riallinea, Pagina ed Equazioni si rileggono se il documento è un altro.
+   * Da chiamare anche al cambio di tipo del documento: la vista si ridisegna e lascia le schede non disponibili (E11).
    */
   aggiorna(): void;
   /** Mostra direttamente la vista Modelli (comando «Nuovo da modello…»). */
@@ -142,6 +146,8 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
   let timerAggiorna: ReturnType<typeof setTimeout> | null = null;
   /** Generazione del documento letta l'ultima volta da Pagina o Equazioni (E6). */
   let generazioneLetta = -1;
+  /** Tipo del documento all'ultimo disegno (E11): se cambia, `aggiorna` ridisegna. */
+  let tipoDisegnato = "";
 
   const modelloScelto = (): ModelloInfo | undefined => modelli.find((m) => m.id === scelto);
 
@@ -258,21 +264,41 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
       }
       return b;
     };
+    // E11: nel documento Markdown le schede che inseriscono codice Typst restano visibili ma spente.
+    const se = (v: Vista, azione: () => void): (() => void) | null =>
+      vistaDisponibile(v, tipoDisegnato) ? azione : null;
     lista.append(
-      voce("❐", "Modelli", "Nuovo documento da un modello", apriModelli),
-      voce("▭", "Pagina", "Formato, margini, intestazione", () => {
-        rileggi("pagina");
-        vai("pagina");
-      }),
-      voce("+", "Inserisci", "Tabella, figura, equazione, riferimento, nota", () => vai("inserisci")),
-      voce("↗", "Grafici", "Linee, punti e barre da una tabella", () => vai("grafici")),
-      voce("▤", "Gantt", "Attività, dipendenze e pietre miliari", () => vai("gantt")),
-      voce("◇", "Diagramma di flusso", "Nodi, frecce, rami paralleli (Graphviz)", () => vai("flusso")),
-      voce("∑", "Equazioni", "Strutture, pacchetti, numerazione", () => {
-        rileggi("equazioni");
-        vai("equazioni");
-      }),
+      voce("❐", "Modelli", "Nuovo documento da un modello", se("modelli", apriModelli)),
+      voce(
+        "▭",
+        "Pagina",
+        "Formato, margini, intestazione",
+        se("pagina", () => {
+          rileggi("pagina");
+          vai("pagina");
+        }),
+      ),
+      voce("+", "Inserisci", "Tabella, figura, equazione, riferimento, nota", se("inserisci", () => vai("inserisci"))),
+      voce("↗", "Grafici", "Linee, punti e barre da una tabella", se("grafici", () => vai("grafici"))),
+      voce("▤", "Gantt", "Attività, dipendenze e pietre miliari", se("gantt", () => vai("gantt"))),
+      voce("◇", "Diagramma di flusso", "Nodi, frecce, rami paralleli (Graphviz)", se("flusso", () => vai("flusso"))),
+      voce(
+        "∑",
+        "Equazioni",
+        "Strutture, pacchetti, numerazione",
+        se("equazioni", () => {
+          rileggi("equazioni");
+          vai("equazioni");
+        }),
+      ),
     );
+    if (tipoDisegnato === "markdown") {
+      // Paragrafo semplice prima delle voci, senza role="alert": verrebbe riletto a ogni ridisegno.
+      return [
+        el("p", "str-descrizione str-avviso", "Le schede inseriscono codice Typst: non sono disponibili nei documenti Markdown."),
+        lista,
+      ];
+    }
     return [lista];
   }
 
@@ -628,7 +654,19 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
    * forza un elemento diverso (es. il modello appena scelto).
    */
   function disegna(fuocoSu?: string): void {
-    const chiave = fuocoSu ?? chiaveFuoco();
+    // E11: unico punto di controllo (aggiorna, mostrato, ridisegni delle schede). Una scheda
+    // che inserisce codice Typst non resta aperta in un documento Markdown: si torna all'elenco,
+    // e il fuoco, se era nel pannello, va alla prima voce attiva invece di cadere sul corpo.
+    tipoDisegnato = opz.tipoDocumento();
+    const espulsa = !vistaDisponibile(vista, tipoDisegnato);
+    if (espulsa) {
+      vista = "lista";
+    }
+    const chiave = espulsa
+      ? chiaveFuoco() !== null
+        ? ".str-strumento:not(:disabled)"
+        : null
+      : (fuocoSu ?? chiaveFuoco());
     const a = document.activeElement;
     const inTesto = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement;
     const inizio = inTesto ? a.selectionStart : null;
@@ -697,6 +735,12 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
       (contenitore?.querySelector("button, input, [tabindex='0']") as HTMLElement | null)?.focus();
     },
     aggiorna(): void {
+      // E11: prima di E6. Tipo cambiato (apertura, «Salva con nome» con altra estensione,
+      // conversione): si ridisegna, e `disegna` chiude la scheda se non è più disponibile.
+      if (opz.tipoDocumento() !== tipoDisegnato) {
+        disegna();
+        return;
+      }
       // E6: rilettura solo se il documento è stato sostituito; una battuta non cambia la
       // generazione, così i valori non ancora applicati nel modulo restano.
       if ((vista === "pagina" || vista === "equazioni") && deveRileggere(vista, generazioneLetta, opz.generazioneDocumento())) {
