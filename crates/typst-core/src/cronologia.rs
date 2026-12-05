@@ -13,10 +13,12 @@
 //! successiva, `<chiave>-1`, `<chiave>-2`, …).
 //!
 //! # Ordine delle scritture
-//! Prima lo snapshot (creato con `create_new` sul nome definitivo: due scrittori
-//! non si sovrascrivono mai), poi l'ordine di creazione in `meta.json`, poi la
-//! rotazione: un crash a metà lascia al più una versione in più, mai una in meno
-//! del previsto.
+//! Prima lo snapshot (scritto su un temporaneo `.<nome>.tmp-…` e pubblicato
+//! con `hard_link`, che non sostituisce un nome occupato: due scrittori non si
+//! sovrascrivono mai e uno snapshot non è mai visibile troncato, B11), poi
+//! l'ordine di creazione in `meta.json`, poi la rotazione: un crash a metà
+//! lascia al più una versione in più (o un temporaneo orfano, che non è una
+//! versione), mai una in meno del previsto.
 //!
 //! # Ordine delle versioni
 //! «Più recente» e «più vecchia» seguono l'ordine di creazione salvato in
@@ -246,22 +248,35 @@ impl Cronologia {
     /// (`Ok(Some)`); la prima **non esistente** è il posto libero
     /// (`Ok(None)` con `libera` valorizzata). Le cartelle occupate da un
     /// altro percorso (collisione della chiave) si saltano.
+    ///
+    /// Una cartella con `meta.json` illeggibile (crash, antivirus) si adotta solo
+    /// se il suo nome è la chiave SHA-256 di `norma` (B12): è del documento, e
+    /// scartarla dividerebbe la cronologia in due. Vale solo se nessuna cartella
+    /// ha un meta valido per `norma` (una `-1` già creata dal difetto ha le
+    /// versioni recenti). Con un altro nome il proprietario è ignoto: si salta.
     fn cerca(&self, chiave: &str, norma: &str) -> io::Result<(Option<PathBuf>, PathBuf)> {
+        let propria = sha256_hex(norma.as_bytes());
+        let mut rotta = None;
         for n in 0..MAX_ALTERNATIVE {
             let nome = if n == 0 {
                 chiave.to_string()
             } else {
                 format!("{chiave}-{n}")
             };
-            let cartella = self.radice.join(nome);
+            let cartella = self.radice.join(&nome);
             if !cartella.exists() {
-                return Ok((None, cartella));
+                return Ok((rotta, cartella));
             }
-            if let Some(meta) = leggi_meta(&cartella) {
-                let uguale = |p: &str| normalizza_percorso(p, fs_senza_maiuscole()) == norma;
-                if uguale(&meta.percorso) || meta.percorsi_precedenti.iter().any(|p| uguale(p)) {
-                    return Ok((Some(cartella.clone()), cartella));
+            match leggi_meta(&cartella) {
+                Some(meta) => {
+                    let uguale = |p: &str| normalizza_percorso(p, fs_senza_maiuscole()) == norma;
+                    if uguale(&meta.percorso) || meta.percorsi_precedenti.iter().any(|p| uguale(p))
+                    {
+                        return Ok((Some(cartella.clone()), cartella));
+                    }
                 }
+                None if nome == propria => rotta = Some(cartella),
+                None => {}
             }
         }
         Err(io::Error::other(
@@ -292,14 +307,22 @@ impl Cronologia {
         norma: &str,
     ) -> io::Result<PathBuf> {
         let (trovata, libera) = self.cerca(chiave, norma)?;
-        if let Some(cartella) = trovata {
-            return Ok(cartella);
-        }
-        std::fs::create_dir_all(&libera)?;
         let meta = Meta {
             percorso: percorso_stabile(percorso).to_string_lossy().into_owned(),
             ..Meta::default()
         };
+        if let Some(cartella) = trovata {
+            // Cartella adottata con il meta illeggibile (B12): lo si riscrive col
+            // percorso attuale (ordine e percorsi precedenti sono persi). Se non si
+            // riesce, la cartella vale lo stesso: la cronologia non si divide.
+            if leggi_meta(&cartella).is_none() {
+                if let Err(e) = scrivi_meta(&cartella, &meta) {
+                    eprintln!("meta.json della cronologia non riparato: {e}");
+                }
+            }
+            return Ok(cartella);
+        }
+        std::fs::create_dir_all(&libera)?;
         scrivi_meta(&libera, &meta)?;
         Ok(libera)
     }
@@ -369,8 +392,8 @@ impl Cronologia {
         let mut id = format!("{prefisso}.{estensione}");
         let mut n = 1;
         loop {
-            // `create_new` direttamente sul nome definitivo: nessuna finestra fra
-            // "il nome è libero" e la scrittura, nemmeno con due processi.
+            // La pubblicazione fallisce se il nome è occupato: nessuna finestra
+            // fra "il nome è libero" e la scrittura, nemmeno con due processi.
             match scrivi_nuovo(&cartella.join(&id), contenuto.as_bytes()) {
                 Ok(()) => break,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -389,8 +412,8 @@ impl Cronologia {
         // Se il meta non si scrive, si esce senza ruotare: una versione in più,
         // mai una in meno. L'esito resta `Creata` perché lo snapshot è su disco
         // (`riconosci_disco` blocca il salvataggio solo se la versione manca).
-        // Meta illeggibile: non lo si riscrive (perderebbe il percorso) e la
-        // rotazione resta per nome.
+        // Meta ancora illeggibile (la riparazione di `cartella_con_chiave` è
+        // fallita): non lo si riscrive qui e la rotazione resta per nome.
         let max = max_versioni.max(1);
         if let Some(mut meta) = leggi_meta(cartella) {
             let mut ordine: Vec<String> = esistenti.into_iter().rev().map(|v| v.id).collect();
@@ -574,19 +597,44 @@ fn ruota(cartella: &Path, max: usize) -> usize {
     eliminate
 }
 
-/// Crea `percorso` con `create_new` e vi scrive `contenuto` (con `sync_all`);
-/// se la scrittura fallisce a metà rimuove il file parziale.
+/// Crea lo snapshot `percorso` con `contenuto` senza mai renderlo visibile a
+/// metà (B11): scrive un temporaneo `.<nome>.tmp-…` nella stessa cartella (con
+/// `sync_all`) e lo pubblica con `hard_link`, che dà `AlreadyExists` se il nome
+/// è occupato (`rename` su Windows lo sostituirebbe). Il temporaneo si rimuove
+/// sempre. Un crash lascia al più un temporaneo orfano: il nome non inizia con
+/// la data, quindi non è una versione e non conta nella rotazione.
 fn scrivi_nuovo(percorso: &Path, contenuto: &[u8]) -> io::Result<()> {
     use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(percorso)?;
-    let esito = file.write_all(contenuto).and_then(|()| file.sync_all());
-    if esito.is_err() {
-        drop(file);
-        let _ = std::fs::remove_file(percorso);
-    }
+    let nome = percorso
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temporaneo = percorso.with_file_name(format!(".{nome}.tmp-{}", crate::suffisso_univoco()));
+    let esito = (|| -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporaneo)?;
+        file.write_all(contenuto)?;
+        file.sync_all()?;
+        drop(file); // chiuso prima di collegarlo (necessario su Windows)
+        match std::fs::hard_link(&temporaneo, percorso) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                // semplificazione: filesystem senza hard link (FAT, alcune
+                // condivisioni di rete) → `rename` dopo il controllo del nome;
+                // resta una finestra fra due processi nello stesso secondo. Non
+                // provato su questa macchina (NTFS) → evolvere con un rename
+                // senza sostituzione nativo, se serve.
+                if percorso.exists() {
+                    Err(io::ErrorKind::AlreadyExists.into())
+                } else {
+                    std::fs::rename(&temporaneo, percorso)
+                }
+            }
+            altro => altro,
+        }
+    })();
+    let _ = std::fs::remove_file(&temporaneo);
     esito
 }
 
