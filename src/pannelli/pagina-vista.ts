@@ -22,6 +22,7 @@ import {
   type StatoPagina,
 } from "./pagina-logica";
 import type { Cambio } from "./strumenti-logica";
+import { navigaRadio } from "./tastiera";
 
 /** Colonne selezionabili. */
 const COLONNE = [1, 2, 3, 4];
@@ -154,10 +155,13 @@ export function creaVistaPagina(opz: OpzioniVistaPagina): VistaPagina {
       [false, pulsante("Verticale", "str-seg-voce", () => imposta(false))],
       [true, pulsante("Orizzontale", "str-seg-voce", () => imposta(true))],
     ];
+    // Roving tabindex (E20, pattern APG "radio group"): Tab entra solo sulla voce scelta.
     const sincronizzaOrientamento = (): void => {
       for (const [valore, b] of bottoni) {
+        const scelto = valore === stato.orizzontale;
         b.setAttribute("role", "radio");
-        b.setAttribute("aria-checked", String(valore === stato.orizzontale));
+        b.setAttribute("aria-checked", String(scelto));
+        b.tabIndex = scelto ? 0 : -1;
       }
     };
     const imposta = (orizzontale: boolean): void => {
@@ -165,6 +169,17 @@ export function creaVistaPagina(opz: OpzioniVistaPagina): VistaPagina {
       sincronizzaOrientamento();
       aggiornaFoglio();
     };
+    // Le frecce spostano fuoco e scelta insieme; Invio e Spazio restano al pulsante.
+    gruppo.addEventListener("keydown", (ev: KeyboardEvent) => {
+      const corrente = bottoni.findIndex(([, b]) => b === ev.target);
+      const i = navigaRadio(bottoni.length, corrente, ev.key);
+      if (i === null) {
+        return;
+      }
+      ev.preventDefault();
+      imposta(bottoni[i][0]);
+      bottoni[i][1].focus();
+    });
     gruppo.append(...bottoni.map(([, b]) => b));
     sincronizzaOrientamento();
     fuori.push(gruppo, foglio);

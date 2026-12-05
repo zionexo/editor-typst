@@ -33,26 +33,26 @@ export interface ErroreScheda {
   el: HTMLParagraphElement;
   /** Mostra il testo così com'è (il chiamante compone il prefisso «⚠ … non inserito.»). */
   mostra(testo: string): void;
-  /** Nasconde il paragrafo e ne toglie il testo. */
+  /** Toglie il testo: il paragrafo vuoto non occupa spazio, ma resta nel DOM. */
   nascondi(): void;
 }
 
 /**
  * Errore ben visibile accanto al pulsante (la riga di stato, `aria-live=polite`, si perde
- * di vista). `role="alert"` lo fa annunciare quando compare. Nasce nascosto e vuoto.
+ * di vista). `role="alert"` lo fa annunciare quando riceve il testo. Nasce vuoto e non
+ * usa mai `hidden` (E20): con alcuni lettori di schermo una regione `alert` che nasce
+ * nascosta non viene annunciata quando compare. Il CSS (`.str-avviso[role="alert"]:empty`)
+ * toglie lo spazio del paragrafo vuoto senza toglierlo dall'albero accessibile.
  */
 export function creaErroreScheda(): ErroreScheda {
   const p = el("p", "str-descrizione str-avviso");
   p.setAttribute("role", "alert");
-  p.hidden = true;
   return {
     el: p,
     mostra(testo: string): void {
       p.textContent = testo;
-      p.hidden = false;
     },
     nascondi(): void {
-      p.hidden = true;
       p.textContent = "";
     },
   };

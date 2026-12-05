@@ -926,7 +926,10 @@ function mostraErrori(errori: unknown): void {
 function mostraStatoFile(stato: StatoFile): void {
   const nome = stato.percorso ? nomeFile(stato.percorso) : "(nuovo documento)";
   const etichetta = nome + (stato.modificato ? " •" : "");
-  spanNomeFile.textContent = nome;
+  // `#nome-file` è una regione live: si riscrive solo se il nome cambia (D9). Questa funzione
+  // gira a ogni salvataggio e a ogni cambio di «modificato», e il lettore di schermo
+  // ripeterebbe il nome ogni volta.
+  if (spanNomeFile.textContent !== nome) spanNomeFile.textContent = nome;
   spanNomeFile.title = stato.percorso ?? "";
   document.title = `Typster — ${etichetta}`;
   ultimoStatoFile = stato;

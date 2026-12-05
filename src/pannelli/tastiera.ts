@@ -3,8 +3,9 @@
  *
  * Logica pura, senza DOM (verificata da `pannelli.check.ts`): dato lo stato di
  * una lista o di un albero e il tasto premuto, dice cosa fare. I componenti
- * (activity bar, indice, albero dei file) applicano il risultato al DOM con la
- * tecnica del *roving tabindex* dei pattern WAI-ARIA (tablist, tree).
+ * (activity bar, indice, albero dei file, orientamento della scheda Pagina) applicano il
+ * risultato al DOM con la tecnica del *roving tabindex* dei pattern WAI-ARIA (tablist,
+ * tree, radio group).
  */
 
 /** Riga visibile di un albero, per la navigazione. */
@@ -51,6 +52,28 @@ export function naviga(
       return 0;
     case "End":
       return massimo;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Nuovo indice in un gruppo di radio di `totale` voci (pattern WAI-ARIA "radio group"):
+ * destra/giù al successivo, sinistra/su al precedente, con ritorno a capo. La voce
+ * raggiunta diventa anche la scelta. `null` se il tasto non sposta (Invio e Spazio li
+ * gestisce il pulsante) o se nessuna voce ha il fuoco (`corrente` fuori dal gruppo).
+ */
+export function navigaRadio(totale: number, corrente: number, tasto: string): number | null {
+  if (corrente < 0 || corrente >= totale) {
+    return null;
+  }
+  switch (tasto) {
+    case "ArrowRight":
+    case "ArrowDown":
+      return (corrente + 1) % totale;
+    case "ArrowLeft":
+    case "ArrowUp":
+      return (corrente - 1 + totale) % totale;
     default:
       return null;
   }

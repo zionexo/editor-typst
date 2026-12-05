@@ -77,6 +77,9 @@ textarea.str-input { resize: vertical; min-height: 4.5em; }
   .str-strumento, .str-modello { transition: border-color 0.12s, background-color 0.12s; }
 }
 .str-avviso { color: var(--avviso); }
+/* Errore di scheda vuoto (E20): fuori dal flusso, così non aggiunge il `gap` del pannello.
+   Mai display:none o visibility: la regione `alert` deve restare nell'albero accessibile. */
+.str-avviso[role="alert"]:empty { position: absolute; }
 
 /* ---- Vista «Pagina» ---- */
 .str-due { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

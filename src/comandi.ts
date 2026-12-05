@@ -258,6 +258,14 @@ export function filtraFuzzy<T>(voci: readonly T[], query: string, testo: (v: T) 
 }
 
 /**
+ * Valore di `aria-expanded` del campo della palette (D9): l'elenco dei risultati è
+ * «espanso» solo con la palette aperta e almeno un comando trovato.
+ */
+export function paletteEspansa(aperta: boolean, risultati: number): boolean {
+  return aperta && risultati > 0;
+}
+
+/**
  * Nome della piattaforma dichiarato dalla webview (`""` se non disponibile).
  * Unico punto di lettura di `navigator`, condiviso da `rilevaMac` e `rilevaWindows`.
  */

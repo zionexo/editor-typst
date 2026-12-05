@@ -255,10 +255,15 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
       if (azione === null) {
         b.disabled = true;
       }
-      b.append(el("span", "str-icona", icona));
+      // Icona e freccia sono decorative (E20): fuori dal nome accessibile, che resta nome + descrizione.
+      const glifo = el("span", "str-icona", icona);
+      glifo.setAttribute("aria-hidden", "true");
+      b.append(glifo);
       const testo = el("span", "str-testo");
       testo.append(el("b", undefined, nome), el("small", undefined, descr));
-      b.append(testo, el("span", "str-freccia", azione === null ? "" : "›"));
+      const freccia = el("span", "str-freccia", azione === null ? "" : "›");
+      freccia.setAttribute("aria-hidden", "true");
+      b.append(testo, freccia);
       if (azione !== null) {
         b.addEventListener("click", azione);
       }

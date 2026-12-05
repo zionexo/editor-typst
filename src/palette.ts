@@ -13,7 +13,14 @@
  */
 
 import type { Editor } from "./editor";
-import { filtraFuzzy, formattaScorciatoia, titoloDi, type Comando, type RegistroComandi } from "./comandi";
+import {
+  filtraFuzzy,
+  formattaScorciatoia,
+  paletteEspansa,
+  titoloDi,
+  type Comando,
+  type RegistroComandi,
+} from "./comandi";
 
 /** Id del comando che apre la palette: escluso dall'elenco (sarebbe autoreferenziale). */
 const ID_PALETTE = "palette.apri";
@@ -92,7 +99,13 @@ export function creaPalette(registro: RegistroComandi, editor: Editor): Palette 
     });
     stato.textContent =
       visibili.length === 0 ? "Nessun comando trovato" : `${visibili.length} comandi`;
+    aggiornaEspansa();
     evidenzia();
+  }
+
+  /** `aria-expanded` del campo (D9): vero solo a palette aperta con almeno un risultato. */
+  function aggiornaEspansa(): void {
+    input.setAttribute("aria-expanded", String(paletteEspansa(!overlay.hidden, visibili.length)));
   }
 
   /**
@@ -138,6 +151,7 @@ export function creaPalette(registro: RegistroComandi, editor: Editor): Palette 
       return;
     }
     overlay.hidden = true;
+    aggiornaEspansa();
     const daRipristinare = precedente;
     precedente = null;
     // Torna dov'era il focus se l'elemento esiste ancora; altrimenti (o se era il body) all'editor.

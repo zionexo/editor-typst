@@ -11,7 +11,7 @@
  * il pulsante "Aggiorna".
  *
  * Accessibilità: `role="tree"` con righe `treeitem` piatte (`aria-level`,
- * `aria-expanded` sulle cartelle, `aria-selected` sul documento aperto,
+ * `aria-setsize`, `aria-posinset`, `aria-expanded` sulle cartelle, `aria-selected` sul documento aperto,
  * `aria-disabled` sulle risorse), *roving tabindex* e tastiera del pattern
  * WAI-ARIA "tree" (frecce, Home/End, destra/sinistra, Invio/Spazio).
  * Nomi di file solo con `textContent`.
@@ -25,6 +25,7 @@ import {
   type AlberoFile,
   type RigaFile,
 } from "./file-logica";
+import { posizioniFratelli } from "./indice-logica";
 import { navigaAlbero } from "./tastiera";
 
 /** Identificatore del pannello nella barra laterale. */
@@ -148,12 +149,16 @@ export function creaPannelloFile(opz: OpzioniFile): PannelloFile {
       messaggio.hidden = true;
     }
 
+    // Righe piatte: dimensione e posizione fra i fratelli vanno dichiarate (E20, come nell'Indice).
+    const fratelli = posizioniFratelli(righe.map((r) => ({ profondita: r.livello })));
     righe.forEach((r, i) => {
       const n = r.nodo;
       const el = document.createElement("div");
       el.className = `file-riga file-${n.tipo}`;
       el.setAttribute("role", "treeitem");
       el.setAttribute("aria-level", String(r.livello + 1));
+      el.setAttribute("aria-setsize", String(fratelli[i].dimensione));
+      el.setAttribute("aria-posinset", String(fratelli[i].posizione));
       el.dataset.i = String(i);
       el.dataset.percorso = n.percorso;
       el.tabIndex = -1;
