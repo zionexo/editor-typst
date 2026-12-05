@@ -19,6 +19,30 @@ import { eDataIso } from "./strumenti-logica.ts";
 
 export const ATTIVITA_MAX = 100;
 export const PIETRE_MAX = 30;
+/** Righe massime nella scheda (la logica ne ammette `ATTIVITA_MAX`): oltre, il pannello da 260 px diventa ingestibile. */
+export const ATTIVITA_SCHEDA_MAX = 40;
+
+/** Perché «+ Attività» è spento (E17): testo breve per l'utente, `null` se si può aggiungere. */
+export function motivoAttivitaSpento(n: number): string | null {
+  const max = Math.min(ATTIVITA_MAX, ATTIVITA_SCHEDA_MAX);
+  return n >= max ? `Limite raggiunto: ${max} attività` : null;
+}
+
+/** Perché «+ Pietra miliare» è spento (E17): testo breve per l'utente, `null` se si può aggiungere. */
+export function motivoPietraSpento(n: number): string | null {
+  return n >= PIETRE_MAX ? `Limite raggiunto: ${PIETRE_MAX} pietre miliari` : null;
+}
+
+/**
+ * Avanzamento letto dal campo numerico (E16). Un testo non numerico (`12e`) dà `value === ""`
+ * ma `badInput`: diventa NaN, così la validazione lo segnala invece di perderlo in silenzio.
+ */
+export function leggiAvanzamento(valore: string, badInput: boolean): number | null {
+  if (valore === "") {
+    return badInput ? Number.NaN : null;
+  }
+  return Number(valore);
+}
 /** Finestra di anni ammessa: oltre l'anno 9999 il compilatore va in panico (overflow di `time`). */
 export const ANNO_MIN = 1900;
 export const ANNO_MAX = 2200;

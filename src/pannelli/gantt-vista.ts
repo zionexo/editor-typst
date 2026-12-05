@@ -14,14 +14,15 @@ import { PACCHETTI, pianoInserimento, type PianoInserimento } from "./equazioni-
 import {
   ANNO_MAX,
   ANNO_MIN,
-  ATTIVITA_MAX,
   INTESTAZIONI,
   OPZIONI_PREDEFINITE,
-  PIETRE_MAX,
   TIPI_DIPENDENZA,
   aggiungiGiorni,
   esempioGantt,
   generaGantt,
+  leggiAvanzamento,
+  motivoAttivitaSpento,
+  motivoPietraSpento,
   rimuoviAttivita,
   type Attivita,
   type OpzioniGantt,
@@ -29,9 +30,6 @@ import {
   type TipoDipendenza,
 } from "./gantt-logica";
 import { isoOggi } from "./strumenti-logica";
-
-/** Righe massime nella scheda (la logica ne ammette `ATTIVITA_MAX`): oltre, il pannello da 260 px diventa ingestibile. */
-const ATTIVITA_SCHEDA_MAX = 40;
 
 /** Dipendenze della vista (le fornisce il pannello Strumenti). */
 export interface OpzioniVistaGantt {
@@ -84,6 +82,18 @@ export function creaVistaGantt(opz: OpzioniVistaGantt): VistaGantt {
     b.id = id;
     b.setAttribute("aria-label", nomeAccessibile);
     return b;
+  };
+
+  /** Spiega accanto al pulsante perché è spento (E17): testo visibile, `title` e `aria-describedby`. */
+  const spento = (b: HTMLButtonElement, motivo: string | null, id: string): HTMLElement[] => {
+    b.disabled = motivo !== null;
+    if (motivo === null) return [b];
+    // Un pulsante spento non prende il fuoco: il testo visibile accanto vale per tutti, il `title` solo per il mouse.
+    const nota = el("p", "str-descrizione", motivo);
+    nota.id = id;
+    b.title = motivo;
+    b.setAttribute("aria-describedby", id);
+    return [b, nota];
   };
 
   function elementi(): HTMLElement[] {
@@ -155,7 +165,7 @@ export function creaVistaGantt(opz: OpzioniVistaGantt): VistaGantt {
       av.step = "1";
       av.value = a.avanzamento === null ? "" : String(a.avanzamento);
       av.addEventListener("input", () => {
-        a.avanzamento = av.value === "" ? null : Number(av.value);
+        a.avanzamento = leggiAvanzamento(av.value, av.validity.badInput);
       });
       riga.append(
         date,
@@ -274,8 +284,7 @@ export function creaVistaGantt(opz: OpzioniVistaGantt): VistaGantt {
       "str-gt-piu-att",
       "Aggiungi un'attività",
     );
-    aggiungi.disabled = attivita.length >= Math.min(ATTIVITA_MAX, ATTIVITA_SCHEDA_MAX);
-    fuori.push(aggiungi);
+    fuori.push(...spento(aggiungi, motivoAttivitaSpento(attivita.length), "str-gt-lim-att"));
 
     fuori.push(el("h3", "str-titolo", "Pietre miliari"));
     pietre.forEach((p, i) => fuori.push(rigaPietra(p, i)));
@@ -288,8 +297,7 @@ export function creaVistaGantt(opz: OpzioniVistaGantt): VistaGantt {
       "str-gt-piu-pietra",
       "Aggiungi una pietra miliare",
     );
-    aggiungiPietra.disabled = pietre.length >= PIETRE_MAX;
-    fuori.push(aggiungiPietra);
+    fuori.push(...spento(aggiungiPietra, motivoPietraSpento(pietre.length), "str-gt-lim-pietra"));
 
     const intestazioni = el("select", "str-input");
     for (const h of INTESTAZIONI) {

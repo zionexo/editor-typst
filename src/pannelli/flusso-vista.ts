@@ -12,14 +12,14 @@
 import { campoForm, creaErroreScheda, el, pulsante } from "./dom";
 import { PACCHETTI, pianoInserimento, type PianoInserimento } from "./equazioni-logica";
 import {
-  ARCHI_MAX,
   COLORI,
   DIREZIONI,
   FORME,
-  NODI_MAX,
   OPZIONI_PREDEFINITE,
   esempioFlusso,
   generaFlusso,
+  motivoArcoSpento,
+  motivoNodoSpento,
   rimuoviNodo,
   type Arco,
   type Direzione,
@@ -80,6 +80,18 @@ export function creaVistaFlusso(opz: OpzioniVistaFlusso): VistaFlusso {
       b.setAttribute("aria-label", nomeAccessibile);
     }
     return b;
+  };
+
+  /** Spiega accanto al pulsante perché è spento (E17): testo visibile, `title` e `aria-describedby`. */
+  const spento = (b: HTMLButtonElement, motivo: string | null, id: string): HTMLElement[] => {
+    b.disabled = motivo !== null;
+    if (motivo === null) return [b];
+    // Un pulsante spento non prende il fuoco: il testo visibile accanto vale per tutti, il `title` solo per il mouse.
+    const nota = el("p", "str-descrizione", motivo);
+    nota.id = id;
+    b.title = motivo;
+    b.setAttribute("aria-describedby", id);
+    return [b, nota];
   };
 
   function elementi(): HTMLElement[] {
@@ -252,8 +264,7 @@ export function creaVistaFlusso(opz: OpzioniVistaFlusso): VistaFlusso {
       }),
       "str-fl-piu-nodo",
     );
-    aggiungiNodo.disabled = nodi.length >= NODI_MAX;
-    fuori.push(aggiungiNodo);
+    fuori.push(...spento(aggiungiNodo, motivoNodoSpento(nodi.length), "str-fl-lim-nodo"));
 
     fuori.push(el("h3", "str-titolo", "Archi (frecce)"));
     archi.forEach((a, i) => fuori.push(rigaArco(a, i)));
@@ -265,9 +276,7 @@ export function creaVistaFlusso(opz: OpzioniVistaFlusso): VistaFlusso {
       }),
       "str-fl-piu-arco",
     );
-    // Servono due nodi: con uno solo «+ Arco» creerebbe un arco da un nodo a se stesso che nessuno ha chiesto.
-    aggiungiArco.disabled = nodi.length < 2 || archi.length >= ARCHI_MAX;
-    fuori.push(aggiungiArco);
+    fuori.push(...spento(aggiungiArco, motivoArcoSpento(nodi.length, archi.length), "str-fl-lim-arco"));
 
     const larghezza = el("input", "str-input");
     larghezza.type = "number";

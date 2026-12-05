@@ -11,6 +11,22 @@
 
 export const NODI_MAX = 80;
 export const ARCHI_MAX = 200;
+
+/** Perché «+ Nodo» è spento (E17): testo breve per l'utente, `null` se si può aggiungere. */
+export function motivoNodoSpento(nodi: number): string | null {
+  return nodi >= NODI_MAX ? `Limite raggiunto: ${NODI_MAX} nodi` : null;
+}
+
+/**
+ * Perché «+ Arco» è spento (E17), `null` se si può aggiungere. Servono due nodi: con uno solo
+ * «+ Arco» creerebbe un arco da un nodo a se stesso che nessuno ha chiesto.
+ */
+export function motivoArcoSpento(nodi: number, archi: number): string | null {
+  if (nodi < 2) {
+    return "Servono almeno 2 nodi per un arco";
+  }
+  return archi >= ARCHI_MAX ? `Limite raggiunto: ${ARCHI_MAX} archi` : null;
+}
 /** Lunghezza massima di testi, titoli ed etichette. */
 export const TESTO_MAX = 80;
 

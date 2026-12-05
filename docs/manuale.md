@@ -255,6 +255,10 @@ Per i diagrammi di Gantt (cronoprogrammi) con date reali, con il pacchetto *gant
 
 Ogni dipendenza ha un tipo (fine-inizio, inizio-inizio, fine-fine, inizio-fine) e ogni attività
 un avanzamento in percentuale. Il diagramma è in italiano e occupa la larghezza della pagina.
+L'avanzamento è un numero intero da 0 a 100. Un testo non numerico blocca l'inserimento con un errore.
+
+Limiti della scheda: al massimo 40 attività e 30 pietre miliari. Al limite, **+ Attività** o
+**+ Pietra miliare** si spegne. Accanto al pulsante compare il motivo.
 
 Il pacchetto *gantt-newgen* è incorporato nell'eseguibile (`@local/gantt-newgen:0.1.0`): non
 serve la rete né l'installazione. È distribuito con licenza LGPL-3.0; il sorgente è nel repository
@@ -279,6 +283,8 @@ le intersezioni.
 2. **Archi (frecce):** scegli il nodo di **partenza** e quello di **arrivo**, un'**etichetta**
    (per esempio «Sì» e «No» sulle uscite di una decisione) e, se vuoi, il **tratteggio**. Per un
    ciclo («riprova») basta un arco verso un nodo precedente; un arco da un nodo a se stesso è ammesso.
+   **+ Arco** funziona solo con almeno 2 nodi. Con meno nodi il pulsante è spento e accanto compare il motivo.
+   Al limite di 80 nodi o 200 archi, **+ Nodo** o **+ Arco** si spegne. Accanto compare il motivo.
 3. **Diagramma:** la **direzione** (dall'alto in basso o da sinistra a destra) e la **larghezza** in
    % della pagina; se la lasci vuota il diagramma ha la sua dimensione naturale. Un diagramma
    molto alto può uscire dalla pagina: scegli la direzione orizzontale o riduci la larghezza.
