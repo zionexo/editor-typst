@@ -1186,4 +1186,4 @@ pub fn elimina_modello_sistema(id: &str) -> Result<(), ErroreModello> {
 
 #[cfg(test)]
 #[path = "../tests/unit/modelli.rs"]
-mod test;
+pub(crate) mod test;

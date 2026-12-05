@@ -45,6 +45,11 @@ ureq       = { version = "2", features = ["native-tls"] }
 # Versioni ESATTE già nel Cargo.lock (transitive di typst-kit): nessun crate nuovo.
 native-tls = "=0.2.18"
 env_proxy = "=0.4.1"
+# Controllo dell'archivio `.tar.gz` di un pacchetto `@preview` prima che typst-kit
+# lo estragga (PEN-002: tetto sui byte decompressi e sul numero di voci).
+# Versioni ESATTE già nel Cargo.lock (transitive di typst-kit): nessun crate nuovo.
+flate2 = "=1.1.9"
+tar = "=0.4.46"
 # Parsing del `typst.toml` dei template (sezione `[template]`), incremento 3.3.
 # Versione 0.8.x già presente nell'albero (Cargo.lock blocca toml a 0.8.23).
 toml       = "0.8"

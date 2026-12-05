@@ -299,6 +299,18 @@ const TIMEOUT_CONNESSIONE_PACCHETTI: Duration = Duration::from_secs(10);
 const TIMEOUT_LETTURA_PACCHETTI: Duration = Duration::from_secs(30);
 /// Attesa massima di ogni scrittura sul socket (invio della richiesta).
 const TIMEOUT_SCRITTURA_PACCHETTI: Duration = Duration::from_secs(30);
+/// Byte massimi del corpo scaricato (archivio compresso o indice), PEN-002.
+/// Lo stesso valore di `LIMITE_DOWNLOAD_INDICE`: oggi i pacchetti di Typst
+/// Universe pesano pochi MiB.
+const MAX_BYTE_SCARICATI: u64 = 64 * 1024 * 1024;
+/// Capacità iniziale massima del buffer del download. `Content-Length` arriva
+/// dalla rete: oltre questo valore è solo un suggerimento ignorato (un valore
+/// enorme farebbe abortire il processo nell'allocazione).
+const CAPACITA_INIZIALE_DOWNLOAD: usize = 1024 * 1024;
+/// Byte massimi dell'archivio `.tar` decompresso di un pacchetto (PEN-002).
+const MAX_BYTE_ESTRATTI: u64 = 256 * 1024 * 1024;
+/// Voci massime (file e cartelle) nell'archivio di un pacchetto (PEN-002).
+const MAX_VOCI_ARCHIVIO: usize = 20_000;
 
 /// Downloader dei pacchetti `@preview` (archivi e indice) con timeout finiti.
 ///
@@ -308,6 +320,9 @@ const TIMEOUT_SCRITTURA_PACCHETTI: Duration = Duration::from_secs(30);
 /// server muto bloccava `compila` (e con lei `completa`, `tooltip`, ...) per
 /// sempre. Stesso TLS di sistema, stesso proxy da ambiente, stesso User-Agent
 /// e stessa conversione del `404` in `NotFound` del `SystemDownloader`.
+/// In più (PEN-002) `download` ha un tetto sui byte scaricati e controlla
+/// l'archivio prima che typst-kit lo estragga (vedi [`verifica_archivio`]).
+/// Non c'è verifica di hash: il registro di Typst Universe non li pubblica.
 ///
 /// semplificazione: niente timeout totale. In `ureq` 2.x il timeout totale
 /// prevale su quelli di lettura e scrittura, quindi un server muto
@@ -317,6 +332,11 @@ pub(crate) struct DownloaderPacchetti {
     connessione: Duration,
     lettura: Duration,
     scrittura: Duration,
+    /// Tetti di PEN-002: campi (non costanti) per provarli nei test con
+    /// valori piccoli.
+    max_byte_scaricati: u64,
+    max_byte_estratti: u64,
+    max_voci: usize,
 }
 
 impl Default for DownloaderPacchetti {
@@ -325,6 +345,9 @@ impl Default for DownloaderPacchetti {
             connessione: TIMEOUT_CONNESSIONE_PACCHETTI,
             lettura: TIMEOUT_LETTURA_PACCHETTI,
             scrittura: TIMEOUT_SCRITTURA_PACCHETTI,
+            max_byte_scaricati: MAX_BYTE_SCARICATI,
+            max_byte_estratti: MAX_BYTE_ESTRATTI,
+            max_voci: MAX_VOCI_ARCHIVIO,
         }
     }
 }
@@ -351,6 +374,80 @@ impl Downloader for DownloaderPacchetti {
             .and_then(|valore| valore.parse().ok());
         Ok((lunghezza, risposta.into_reader()))
     }
+
+    /// Scarica il corpo intero con i tetti di PEN-002. typst-kit chiama questo
+    /// metodo per l'indice e per gli archivi, poi estrae da solo i byte
+    /// restituiti: il controllo dell'archivio va fatto qui, prima di
+    /// restituirli, perché dopo non c'è un altro aggancio.
+    fn download(&self, chiave: &dyn Any, url: &str) -> io::Result<Vec<u8>> {
+        use std::io::Read as _;
+        let (suggerita, lettore) = self.stream(chiave, url)?;
+        // `Content-Length` arriva dalla rete: vale solo fino a un valore piccolo.
+        let mut dati = Vec::with_capacity(suggerita.unwrap_or(0).min(CAPACITA_INIZIALE_DOWNLOAD));
+        lettore
+            .take(self.max_byte_scaricati.saturating_add(1))
+            .read_to_end(&mut dati)?;
+        // Mai `ErrorKind::NotFound` qui: typst-kit lo legge come «pacchetto inesistente».
+        if dati.len() as u64 > self.max_byte_scaricati {
+            return Err(io::Error::other(format!(
+                "download interrotto: '{url}' supera il tetto di {}",
+                in_mib(self.max_byte_scaricati)
+            )));
+        }
+        // typst-kit passa come chiave il `PackageSpec` per gli archivi e una
+        // stringa per l'indice.
+        if chiave.is::<PackageSpec>() {
+            verifica_archivio(&dati, self.max_byte_estratti, self.max_voci)?;
+        }
+        Ok(dati)
+    }
+}
+
+/// Dimensione in MiB per i messaggi d'errore.
+fn in_mib(byte: u64) -> String {
+    format!("{:.1} MiB", byte as f64 / (1024.0 * 1024.0))
+}
+
+/// Controlla l'archivio `.tar.gz` di un pacchetto senza scrivere nulla:
+/// byte decompressi al massimo `max_byte`, voci al massimo `max_voci`, nessuna
+/// voce GNU sparse. typst-kit poi decomprime gli stessi byte con lo stesso
+/// decoder, quindi l'estrazione su disco resta entro gli stessi tetti.
+///
+/// semplificazione: l'archivio si decomprime tre volte (due qui, una in
+/// typst-kit). Il costo è CPU ed è limitato da `max_byte` → un solo passaggio
+/// richiederebbe di estrarre al posto di typst-kit.
+fn verifica_archivio(dati: &[u8], max_byte: u64, max_voci: usize) -> io::Result<()> {
+    use std::io::Read as _;
+    let rifiuto = |motivo: String| io::Error::other(format!("pacchetto rifiutato: {motivo}"));
+
+    // Byte decompressi: la lettura si ferma a `max_byte + 1`, anche con una bomba.
+    let decompressi = io::copy(
+        &mut flate2::read::GzDecoder::new(dati).take(max_byte.saturating_add(1)),
+        &mut io::sink(),
+    )?;
+    if decompressi > max_byte {
+        return Err(rifiuto(format!(
+            "l'archivio decompresso supera il tetto di {}",
+            in_mib(max_byte)
+        )));
+    }
+
+    // Voci: le stesse che `unpack` di typst-kit scriverà su disco.
+    let mut archivio = tar::Archive::new(flate2::read::GzDecoder::new(dati));
+    for (indice, voce) in archivio.entries()?.enumerate() {
+        let voce = voce?;
+        if indice >= max_voci {
+            return Err(rifiuto(format!(
+                "l'archivio contiene più di {max_voci} voci"
+            )));
+        }
+        // Una voce sparse diventa su disco un file grande quanto dichiara,
+        // con pochi byte di flusso: aggirerebbe il tetto qui sopra.
+        if voce.header().entry_type().is_gnu_sparse() {
+            return Err(rifiuto("l'archivio contiene una voce sparse".into()));
+        }
+    }
+    Ok(())
 }
 
 /// Voce grezza dell'indice: solo i campi che ci servono, con parsing
