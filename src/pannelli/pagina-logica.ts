@@ -474,6 +474,21 @@ export function scriviPagina(testo: string, stato: StatoPagina): EsitoPagina | n
 
 // ---- Anteprima ----
 
+/**
+ * Nome del formato per l'interfaccia; `null` se il `paper` del documento è fuori
+ * da `FORMATI` (`formatoAvanzato`): la vista mostra un avviso al posto del menu.
+ */
+export function nomeFormato(s: StatoPagina): string | null {
+  return s.formatoAvanzato ? null : (ETICHETTE_FORMATI[s.formato] ?? s.formato);
+}
+
+/** Etichetta accessibile dell'anteprima; senza nome del formato se è fuori elenco. */
+export function etichettaAnteprima(s: StatoPagina): string {
+  const nome = nomeFormato(s);
+  const orientamento = s.orizzontale ? "orizzontale" : "verticale";
+  return nome === null ? `Anteprima della pagina, ${orientamento}` : `Anteprima della pagina ${nome}, ${orientamento}`;
+}
+
 /** Geometria del foglio in scala per l'anteprima (percentuali di larghezza/altezza). */
 export interface GeometriaFoglio {
   /** Rapporto larghezza/altezza della pagina. */

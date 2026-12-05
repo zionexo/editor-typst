@@ -91,6 +91,16 @@ export function valoriDopoScelta(
   return modello.id === scelto ? valori : valoriIniziali(modello.campi, oggi);
 }
 
+/**
+ * E6: le viste Pagina ed Equazioni tengono uno stato letto dal documento. Vanno
+ * rilette se il documento aperto è stato sostituito dopo l'ultima lettura.
+ * `generazione` cresce a ogni sostituzione in blocco (apertura, Nuovo, ricarica,
+ * ripristino, conversione), anche con testo identico, e non alle battute.
+ */
+export function deveRileggere(vista: string, generazioneLetta: number, generazioneCorrente: number): boolean {
+  return (vista === "pagina" || vista === "equazioni") && generazioneLetta !== generazioneCorrente;
+}
+
 /** Stato della vista Modelli: primo elenco in arrivo, primo elenco fallito, elenco disponibile. */
 export type StatoModelli = "caricamento" | "errore" | "pronto";
 

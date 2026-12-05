@@ -377,16 +377,24 @@ const editor: Editor = creaEditor(
 // Le sostituzioni in blocco del documento (Nuovo/apri/ricarica/ripristina/converti)
 // passano tutte da `imposta`/`sostituisci`: se cambiano il testo, i risultati di
 // compilazione in volo diventano obsoleti.
+// E6: ogni sostituzione (anche con testo identico, es. riapertura dello stesso file) fa
+// crescere `generazioneDocumento`; dopo, a testo già nuovo, il pannello Strumenti rilegge
+// Pagina ed Equazioni se sono aperte. Le battute non passano da qui.
+let generazioneDocumento = 0;
 {
   const impostaOrig = editor.imposta;
   const sostituisciOrig = editor.sostituisci;
   editor.imposta = (testo: string) => {
     reagisciASostituzione(ciclo, editor.testo(), testo);
     impostaOrig(testo);
+    generazioneDocumento++;
+    pannelloStrumenti?.aggiorna();
   };
   editor.sostituisci = (testo: string) => {
     reagisciASostituzione(ciclo, editor.testo(), testo);
     sostituisciOrig(testo);
+    generazioneDocumento++;
+    pannelloStrumenti?.aggiorna();
   };
 }
 
@@ -543,6 +551,7 @@ pannelloStrumenti = creaPannelloStrumenti({
     return creato;
   },
   testoEditor: () => editor.testo(),
+  generazioneDocumento: () => generazioneDocumento,
   inserisci: (testo) => editor.inserisci(testo),
   pagineDocumento: () => pagineUltimaCompilazione,
   selezione: () => editor.selezione(),

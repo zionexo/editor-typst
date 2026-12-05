@@ -27,6 +27,7 @@ import {
   campiNelSorgente,
   contaOccorrenze,
   convertiInCampo,
+  deveRileggere,
   eGiaCampo,
   filtraModelli,
   isoOggi,
@@ -82,6 +83,8 @@ export interface OpzioniStrumenti {
   /** Apre un documento nuovo, non salvato, con questo testo; `false` se non è stato creato. */
   nuovoDocumento: (testo: string) => Promise<boolean>;
   testoEditor: () => string;
+  /** Cresce a ogni sostituzione in blocco del documento (apertura, Nuovo, ricarica…), non alle battute. */
+  generazioneDocumento: () => number;
   /** Inserisce testo alla posizione del cursore (sostituisce la selezione). */
   inserisci: (testo: string) => void;
   /** Pagine dell'ultima compilazione (0 se sconosciuto). */
@@ -99,7 +102,10 @@ export interface OpzioniStrumenti {
 
 /** Il pannello, con i punti d'ingresso usati da `main.ts`. */
 export interface PannelloStrumenti extends Pannello {
-  /** Da chiamare quando cambiano testo o selezione dell'editor: la vista «Salva come modello» si riallinea. */
+  /**
+   * Da chiamare quando cambiano testo o selezione dell'editor, e dopo una sostituzione del
+   * documento: «Salva come modello» si riallinea, Pagina ed Equazioni si rileggono se il documento è un altro.
+   */
   aggiorna(): void;
   /** Mostra direttamente la vista Modelli (comando «Nuovo da modello…»). */
   apriModelli(): void;
@@ -134,6 +140,8 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
   let contenitore: HTMLElement | null = null;
   let progressivo = 0;
   let timerAggiorna: ReturnType<typeof setTimeout> | null = null;
+  /** Generazione del documento letta l'ultima volta da Pagina o Equazioni (E6). */
+  let generazioneLetta = -1;
 
   const modelloScelto = (): ModelloInfo | undefined => modelli.find((m) => m.id === scelto);
 
@@ -192,6 +200,16 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
     ridisegna: () => disegna(),
   });
 
+  /** Rilegge dal documento la vista Pagina o Equazioni e annota la generazione letta. */
+  function rileggi(v: "pagina" | "equazioni"): void {
+    generazioneLetta = opz.generazioneDocumento();
+    if (v === "pagina") {
+      paginaVista.carica();
+    } else {
+      equazioniVista.carica();
+    }
+  }
+
   function vai(v: Vista): void {
     vista = v;
     disegna();
@@ -243,7 +261,7 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
     lista.append(
       voce("❐", "Modelli", "Nuovo documento da un modello", apriModelli),
       voce("▭", "Pagina", "Formato, margini, intestazione", () => {
-        paginaVista.carica();
+        rileggi("pagina");
         vai("pagina");
       }),
       voce("+", "Inserisci", "Tabella, figura, equazione, riferimento, nota", () => vai("inserisci")),
@@ -251,7 +269,7 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
       voce("▤", "Gantt", "Attività, dipendenze e pietre miliari", () => vai("gantt")),
       voce("◇", "Diagramma di flusso", "Nodi, frecce, rami paralleli (Graphviz)", () => vai("flusso")),
       voce("∑", "Equazioni", "Strutture, pacchetti, numerazione", () => {
-        equazioniVista.carica();
+        rileggi("equazioni");
         vai("equazioni");
       }),
     );
@@ -662,11 +680,8 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
       // Alla riapertura: Modelli ricarica la lista; «Salva come modello» rilegge selezione e campi.
       if (vista === "modelli") {
         void carica();
-      } else if (vista === "pagina") {
-        paginaVista.carica();
-        disegna();
-      } else if (vista === "equazioni") {
-        equazioniVista.carica();
+      } else if (vista === "pagina" || vista === "equazioni") {
+        rileggi(vista);
         disegna();
       } else {
         disegna();
@@ -682,6 +697,13 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
       (contenitore?.querySelector("button, input, [tabindex='0']") as HTMLElement | null)?.focus();
     },
     aggiorna(): void {
+      // E6: rilettura solo se il documento è stato sostituito; una battuta non cambia la
+      // generazione, così i valori non ancora applicati nel modulo restano.
+      if ((vista === "pagina" || vista === "equazioni") && deveRileggere(vista, generazioneLetta, opz.generazioneDocumento())) {
+        rileggi(vista);
+        disegna();
+        return;
+      }
       if (vista !== "salva") {
         return;
       }

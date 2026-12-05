@@ -1,8 +1,8 @@
 /**
  * pagina-vista.ts — Vista «Pagina» del pannello Strumenti: formato, orientamento,
  * colonne, margini, intestazione e numerazione, con un foglio in scala. Legge la
- * regola `#set page(...)` dal documento all'apertura (e dopo «Applica» o
- * «Rileggi») e la riscrive con `scriviPagina`; la logica sta in `pagina-logica.ts`.
+ * regola `#set page(...)` dal documento all'apertura (e dopo «Applica», «Rileggi»
+ * o la sostituzione del documento aperto, E6) e la riscrive con `scriviPagina`; la logica sta in `pagina-logica.ts`.
  *
  * I controlli aggiornano lo stato e il foglio senza ridisegnare la vista, così il
  * fuoco resta dov'è. Il foglio si dimensiona con `element.style` (consentito dalla
@@ -13,8 +13,10 @@ import { campoForm, el, pulsante } from "./dom";
 import {
   ETICHETTE_FORMATI,
   FORMATI,
+  etichettaAnteprima,
   geometriaFoglio,
   leggiPaginaDaTesto,
+  nomeFormato,
   normalizzaLunghezza,
   scriviPagina,
   type StatoPagina,
@@ -94,24 +96,30 @@ export function creaVistaPagina(opz: OpzioniVistaPagina): VistaPagina {
       area.style.inset = `${g.alto}% ${g.destra}% ${g.basso}% ${g.sinistra}%`;
       testata.textContent = stato.intestazione;
       piede.textContent = stato.numerazione || stato.numerazioneAvanzata ? "1" : "";
-      foglio.setAttribute(
-        "aria-label",
-        `Anteprima della pagina ${ETICHETTE_FORMATI[stato.formato] ?? stato.formato}, ${stato.orizzontale ? "orizzontale" : "verticale"}`,
-      );
+      foglio.setAttribute("aria-label", etichettaAnteprima(stato));
     };
 
-    // Formato e colonne
-    const formato = el("select", "str-input");
-    for (const f of Object.keys(FORMATI)) {
-      const o = el("option", undefined, ETICHETTE_FORMATI[f] ?? f);
-      o.value = f;
-      o.selected = f === stato.formato;
-      formato.append(o);
+    // Formato e colonne. Un `paper` fuori elenco si conserva e non si riscrive:
+    // al posto del menu (che mostrerebbe A4 e non avrebbe effetto) c'è un avviso.
+    const due = el("div", "str-due");
+    if (nomeFormato(stato) === null) {
+      fuori.push(
+        el("p", "str-descrizione", "Il formato di questo documento non è fra quelli dell'elenco: non si modifica da qui."),
+      );
+    } else {
+      const formato = el("select", "str-input");
+      for (const f of Object.keys(FORMATI)) {
+        const o = el("option", undefined, ETICHETTE_FORMATI[f] ?? f);
+        o.value = f;
+        o.selected = f === stato.formato;
+        formato.append(o);
+      }
+      formato.addEventListener("change", () => {
+        stato.formato = formato.value;
+        aggiornaFoglio();
+      });
+      due.append(campoForm("Formato", formato, "str-pag-formato"));
     }
-    formato.addEventListener("change", () => {
-      stato.formato = formato.value;
-      aggiornaFoglio();
-    });
     const colonne = el("select", "str-input");
     for (const n of COLONNE) {
       const o = el("option", undefined, String(n));
@@ -128,8 +136,7 @@ export function creaVistaPagina(opz: OpzioniVistaPagina): VistaPagina {
     colonne.addEventListener("change", () => {
       stato.colonne = Number(colonne.value);
     });
-    const due = el("div", "str-due");
-    due.append(campoForm("Formato", formato, "str-pag-formato"), campoForm("Colonne", colonne, "str-pag-colonne"));
+    due.append(campoForm("Colonne", colonne, "str-pag-colonne"));
     fuori.push(due);
 
     // Orientamento
