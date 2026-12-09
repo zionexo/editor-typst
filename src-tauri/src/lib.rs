@@ -122,6 +122,9 @@ async fn svg_pagina(
 ///
 /// # Parametri (frontend → Rust via `invoke`)
 /// - `percorso`: percorso assoluto del file da leggere.
+/// - `segna` (facoltativo, assente = `true`): `false` per il solo riaggancio del
+///   World (`riagganciaWorld`), che scarta il testo letto: nulla è consegnato
+///   all'editor (D10, vedi `segna_consegnato_se`).
 /// - `mondo`: World persistente condiviso (Arc<Mutex>).
 ///
 /// # Errori
@@ -138,6 +141,7 @@ async fn svg_pagina(
 #[tauri::command]
 async fn apri_file(
     percorso: String,
+    segna: Option<bool>,
     mondo: tauri::State<'_, Arc<Mutex<EditorWorld>>>,
     stato: tauri::State<'_, osservatore::Condiviso>,
 ) -> Result<String, String> {
@@ -170,8 +174,9 @@ async fn apri_file(
         // Ciò che l'editor riceve è la base vera del documento (usata da
         // `osserva_documento`: file illeggibile, scritto da altri nel frattempo,
         // o riapertura). Dopo le validazioni: su errore non resta una voce
-        // stantia. Prima del lock del World: mai annidare i due lock.
-        typst_core::sorveglianza::segna_consegnato(&stato, file, contenuto.as_bytes());
+        // stantia. Prima del lock del World: mai annidare i due lock. Il
+        // riaggancio (`segna` = false) non consegna nulla (D10).
+        typst_core::sorveglianza::segna_consegnato_se(&stato, file, contenuto.as_bytes(), segna);
 
         // Aggancia il World alla cartella del file (lock per il tempo minimo).
         {

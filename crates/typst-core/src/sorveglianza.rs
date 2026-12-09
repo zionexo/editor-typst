@@ -179,6 +179,23 @@ pub fn segna_consegnato(condiviso: &Condiviso, percorso: &Path, contenuto: &[u8]
     blocca(condiviso).consegnato = Some((percorso.to_path_buf(), Impronta::di(contenuto)));
 }
 
+/// Come [`segna_consegnato`], ma solo se l'editor riceve davvero il testo
+/// (parametro `segna` di `apri_file`). `None` vale `true`: le chiamate senza il
+/// parametro restano come prima. `Some(false)` è il riaggancio del World (D10:
+/// rinomina, «Salva con nome», «Annulla» durante un'apertura): l'editor tiene il
+/// proprio testo e scarta quello letto, quindi nulla è consegnato. Segnarlo
+/// farebbe adottare in silenzio una modifica esterna non ancora elaborata.
+pub fn segna_consegnato_se(
+    condiviso: &Condiviso,
+    percorso: &Path,
+    contenuto: &[u8],
+    segna: Option<bool>,
+) {
+    if segna.unwrap_or(true) {
+        segna_consegnato(condiviso, percorso, contenuto);
+    }
+}
+
 impl Stato {
     /// Forma normalizzata del documento aperto: quella memorizzata, senza
     /// accesso al disco, se è ancora di `doc`. Altrimenti (`doc` assegnato

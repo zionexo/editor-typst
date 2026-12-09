@@ -532,8 +532,8 @@ export function creaGestoreFile(
         // documento corrente; altrimenti si rilegge (un «Salva con nome» sposta il World).
         if (!(await proteggiModifiche("sostituire"))) {
           // semplificazione: si riaggancia la cartella del file (un file aperto da una
-          // cartella-progetto perde la radice del progetto) e `apri_file` segna il disco come
-          // già visto (corsa D10) → riaggancio senza `segna_consegnato` nel guscio.
+          // cartella-progetto perde la radice del progetto). Il riaggancio non segna il
+          // disco come già visto (D10).
           if (percorso !== null) {
             await riagganciaWorld(percorso);
           } else {
@@ -1147,7 +1147,9 @@ export function creaGestoreFile(
    */
   async function riagganciaWorld(nuovo: string): Promise<void> {
     try {
-      await invoke<string>("apri_file", { percorso: nuovo });
+      // D10: `segna: false`, l'editor non riceve il testo letto. Altrimenti una modifica
+      // esterna non ancora elaborata passerebbe per vista e il salvataggio la sovrascriverebbe.
+      await invoke<string>("apri_file", { percorso: nuovo, segna: false });
       if (percorso === nuovo) {
         onRicompila();
       }
