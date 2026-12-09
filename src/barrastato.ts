@@ -13,6 +13,9 @@ export const AVVISO_MIN_MS = 6000;
 /** Testi transitori della compilazione: si mostrano, non si annunciano. */
 export const TESTO_COMPILAZIONE = "Compilazione…";
 export const TESTO_IN_ATTESA = "In attesa…";
+/** PEN-003: avviso di compilazione lenta. Non è transitorio: si annuncia a voce. */
+export const TESTO_COMPILAZIONE_LENTA =
+  "La compilazione richiede molto tempo. Typst non si può fermare: controlla i cicli lunghi nel documento.";
 
 /** Avviso mostrato e istante in cui è stato mostrato. */
 export interface Avviso {

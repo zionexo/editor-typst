@@ -42,6 +42,7 @@ import { creaRiquadroErrori } from "./riquadro-errori";
 import { creaPallino } from "./pallino";
 import {
   TESTO_COMPILAZIONE,
+  TESTO_COMPILAZIONE_LENTA,
   TESTO_IN_ATTESA,
   annunciareStatoCompilazione,
   attesaAvviso,
@@ -95,6 +96,7 @@ import {
 } from "./sincronizzazione";
 import { creaGestoreLocal, type GestoreLocal } from "./local";
 import {
+  creaAvvisoLentezza,
   creaCicloCompilazione,
   reagisciABattuta,
   reagisciASostituzione,
@@ -297,6 +299,15 @@ Progetto creato da *#autore* nel #datetime.today().display().
  * PIÙ RECENTE dall'editor (non un'istantanea catturata in anticipo).
  */
 const ciclo: CicloCompilazione = creaCicloCompilazione();
+
+/**
+ * PEN-003: avviso «compilazione lenta» nello stato. Lo sostituisce l'esito della compilazione
+ * (`mostraStatoCompilazione`), quindi sparisce appena la compilazione finisce.
+ */
+const avvisoLentezza = creaAvvisoLentezza(() => mostraStatoCompilazione(TESTO_COMPILAZIONE_LENTA), {
+  imposta: (fn, ms) => setTimeout(fn, ms),
+  annulla: (h) => clearTimeout(h),
+});
 
 /** Handle del timer di debounce (usato per annullarlo sul click manuale). */
 let timerDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -790,6 +801,7 @@ async function eseguiCompilazione(testo: string, tentativiBridge = 0): Promise<v
   // Aggiorna l'interfaccia durante la compilazione.
   btnCompila.disabled = true;
   mostraStatoCompilazione(TESTO_COMPILAZIONE);
+  avvisoLentezza.inizio();
 
   let haErroreInfra = false;
   let erroreInfra: unknown = null;
@@ -810,6 +822,8 @@ async function eseguiCompilazione(testo: string, tentativiBridge = 0): Promise<v
     erroreInfra = e;
   } finally {
     btnCompila.disabled = false;
+    // Prima di ogni ramo sotto (anche il ritorno anticipato del retry del bridge).
+    avvisoLentezza.fine();
   }
   const esito = ciclo.termina(token, timerDebounce !== null);
 

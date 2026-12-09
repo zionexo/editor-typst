@@ -66,6 +66,52 @@ export function creaCicloCompilazione(): CicloCompilazione {
   };
 }
 
+/**
+ * PEN-003: dopo questa durata una compilazione è «lenta» e l'interfaccia mostra un avviso.
+ * Typst 0.15 non si può annullare: l'avviso non ferma nulla, spiega solo l'attesa.
+ */
+export const SOGLIA_COMPILAZIONE_LENTA_MS = 8000;
+
+/** Timer iniettabile (in `main.ts` è `setTimeout`/`clearTimeout`, nei test un orologio finto). */
+export interface Temporizzatore<H> {
+  imposta(fn: () => void, ms: number): H;
+  annulla(h: H): void;
+}
+
+/** Avviso «compilazione lenta»: `inizio` all'avvio di ogni compilazione, `fine` al suo termine. */
+export interface AvvisoLentezza {
+  inizio(): void;
+  fine(): void;
+}
+
+/**
+ * Un solo timer per volta: `inizio` annulla quello precedente (la soglia conta dall'inizio
+ * della compilazione in corso, non da una precedente o dall'ultima battuta) e `fine` lo
+ * annulla. `mostra` scatta al massimo una volta per compilazione. Toglie l'avviso dallo
+ * schermo chi scrive l'esito della compilazione, non questo modulo.
+ */
+export function creaAvvisoLentezza<H>(mostra: () => void, timer: Temporizzatore<H>): AvvisoLentezza {
+  let armato: { h: H } | null = null;
+  const fine = (): void => {
+    if (armato !== null) {
+      timer.annulla(armato.h);
+      armato = null;
+    }
+  };
+  return {
+    inizio: () => {
+      fine();
+      armato = {
+        h: timer.imposta(() => {
+          armato = null;
+          mostra();
+        }, SOGLIA_COMPILAZIONE_LENTA_MS),
+      };
+    },
+    fine,
+  };
+}
+
 /** Effetti di una battuta dell'utente (iniettati: la funzione resta pura). */
 export interface AzioniBattuta {
   /** Marca il documento come modificato. */
