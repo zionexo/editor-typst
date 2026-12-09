@@ -126,10 +126,13 @@ pub(crate) fn url_sicuro(u: &str) -> Option<&str> {
     // `host`. Il controllo vale sulla forma normalizzata: il browser toglie
     // spazi e controlli ai bordi e tab/a capo ovunque. Salta anche i controlli
     // C1, che `url_latex` toglie prima di scrivere `\href`.
+    // DIF-003: anche un separatore seguito da `?` (`\??\UNC\host`, prefisso
+    // NT): il LaTeX lo scrive `/??/UNC/host` e un motore TeX che torna a `\`
+    // aprirebbe una connessione SMB. Nessun percorso lecito inizia così.
     let mut inizio = normalizzato.chars().filter(|c| !c.is_control());
     if matches!(
         (inizio.next(), inizio.next()),
-        (Some('/' | '\\'), Some('/' | '\\'))
+        (Some('/' | '\\'), Some('/' | '\\' | '?'))
     ) {
         return None;
     }

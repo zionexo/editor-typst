@@ -447,7 +447,8 @@ fn in_mib(byte: u64) -> String {
 
 /// Controlla l'archivio `.tar.gz` di un pacchetto senza scrivere nulla:
 /// byte decompressi al massimo `max_byte`, voci al massimo `max_voci`, nessuna
-/// voce GNU sparse. typst-kit poi decomprime gli stessi byte con lo stesso
+/// voce GNU sparse, solo file regolari e cartelle (nessun collegamento).
+/// typst-kit poi decomprime gli stessi byte con lo stesso
 /// decoder, quindi l'estrazione su disco resta entro gli stessi tetti.
 ///
 /// semplificazione: l'archivio si decomprime tre volte (due qui, una in
@@ -480,8 +481,31 @@ fn verifica_archivio(dati: &[u8], max_byte: u64, max_voci: usize) -> io::Result<
         }
         // Una voce sparse diventa su disco un file grande quanto dichiara,
         // con pochi byte di flusso: aggirerebbe il tetto qui sopra.
-        if voce.header().entry_type().is_gnu_sparse() {
+        let tipo = voce.header().entry_type();
+        if tipo.is_gnu_sparse() {
             return Err(rifiuto("l'archivio contiene una voce sparse".into()));
+        }
+        // DIF-001: `unpack` crea i collegamenti simbolici senza controllare la
+        // destinazione, e typst-kit li segue leggendo file fuori dal pacchetto.
+        // Si ammettono solo file regolari e cartelle, più le intestazioni PAX
+        // e GNU (nomi lunghi) che `unpack` salta senza scrivere nulla.
+        let ammesso = tipo.is_file()
+            || tipo.is_dir()
+            || tipo.is_pax_global_extensions()
+            || tipo.is_pax_local_extensions()
+            || tipo.is_gnu_longname()
+            || tipo.is_gnu_longlink();
+        if !ammesso {
+            let cosa = if tipo.is_symlink() {
+                "un collegamento simbolico"
+            } else if tipo.is_hard_link() {
+                "un collegamento fisico"
+            } else {
+                "una voce speciale"
+            };
+            return Err(rifiuto(format!(
+                "l'archivio contiene {cosa}: sono ammessi solo file e cartelle"
+            )));
         }
     }
     Ok(())
