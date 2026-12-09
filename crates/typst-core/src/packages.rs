@@ -7,7 +7,7 @@
 //! con `compila`/`completa`/`tooltip` (vedi DECISIONI.md F3-001).
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -19,7 +19,7 @@ use typst::syntax::package::{
 };
 use typst::syntax::{LinkedNode, SyntaxKind, VirtualPath};
 use typst_kit::downloader::Downloader;
-use typst_kit::packages::FsPackages;
+use typst_kit::packages::{FsPackages, SystemPackages};
 
 use crate::crea_system_packages;
 
@@ -552,11 +552,103 @@ pub fn installa(nome: &str, versione: &str) -> Result<(), String> {
         name: nome.into(),
         version: versione,
     };
-    crea_system_packages()
-        .obtain(&spec)
-        .map_err(|e| e.to_string())?;
+    let esito = ottieni_con_dipendenze(&crea_system_packages(), &spec);
+    // Anche dopo un errore su una dipendenza: i pacchetti ottenuti sono su disco.
     crate::invalida_cache();
-    Ok(())
+    esito.map(|_| ())
+}
+
+/// Pacchetti al massimo in una installazione, dipendenze comprese.
+const MAX_PACCHETTI_INSTALLAZIONE: usize = 64;
+/// Profondità massima di una dipendenza (il pacchetto richiesto ha profondità 0).
+const MAX_PROFONDITA_DIPENDENZE: usize = 8;
+
+/// Ottiene `spec` (versione esatta) con `obtain` e poi, in ampiezza, le sue
+/// dipendenze: gli `#import "@preview/nome:versione"` letterali nei file
+/// `.typ` di ogni pacchetto estratto, nella versione scritta nell'import.
+/// Restituisce la cartella del pacchetto `spec`.
+///
+/// Serve perché la compilazione non scarica più da sola (decisione
+/// 2026-12-09): un pacchetto installato senza le sue dipendenze non
+/// compilerebbe. Ogni pacchetto si ottiene una volta sola (cicli compresi),
+/// al massimo [`MAX_PACCHETTI_INSTALLAZIONE`] in tutto e fino alla profondità
+/// [`MAX_PROFONDITA_DIPENDENZE`]. Oltre un tetto è un errore, non un taglio
+/// silenzioso. L'errore su una dipendenza nomina la dipendenza e chi la
+/// importa; i pacchetti già ottenuti restano nella cache.
+///
+/// semplificazione: si vedono solo gli import con la stringa letterale; un
+/// import costruito con un'espressione resta senza dipendenza → lo segnalerà
+/// la compilazione con «pacchetto non installato».
+fn ottieni_con_dipendenze(
+    pacchetti: &SystemPackages,
+    spec: &PackageSpec,
+) -> Result<PathBuf, String> {
+    let radice = pacchetti
+        .obtain(spec)
+        .map_err(|e| e.to_string())?
+        .path()
+        .to_path_buf();
+    let mut visti = HashSet::from([spec.clone()]);
+    let mut coda = VecDeque::from([(spec.clone(), radice.clone(), 0usize)]);
+    while let Some((pacchetto, cartella, profondita)) = coda.pop_front() {
+        for (nome, versione) in import_preview_in_cartella(&cartella)? {
+            let dipendenza = PackageSpec {
+                namespace: "preview".into(),
+                name: nome.as_str().into(),
+                version: versione,
+            };
+            if visti.contains(&dipendenza) {
+                continue;
+            }
+            let errore = |motivo: String| {
+                format!("dipendenza '{dipendenza}' richiesta da '{pacchetto}': {motivo}")
+            };
+            valida_nome(&nome).map_err(errore)?;
+            if profondita + 1 > MAX_PROFONDITA_DIPENDENZE {
+                return Err(errore(format!(
+                    "oltre la profondità massima di {MAX_PROFONDITA_DIPENDENZE}"
+                )));
+            }
+            if visti.len() >= MAX_PACCHETTI_INSTALLAZIONE {
+                return Err(errore(format!(
+                    "l'installazione supera il tetto di {MAX_PACCHETTI_INSTALLAZIONE} pacchetti"
+                )));
+            }
+            let cartella_dipendenza = pacchetti
+                .obtain(&dipendenza)
+                .map_err(|e| errore(e.to_string()))?
+                .path()
+                .to_path_buf();
+            visti.insert(dipendenza.clone());
+            coda.push_back((dipendenza, cartella_dipendenza, profondita + 1));
+        }
+    }
+    Ok(radice)
+}
+
+/// Gli import `@preview` letterali di tutti i file `.typ` sotto `cartella`
+/// (sottocartelle comprese). I collegamenti simbolici non si seguono.
+fn import_preview_in_cartella(cartella: &Path) -> Result<Vec<(String, PackageVersion)>, String> {
+    let errore = |percorso: &Path, e: io::Error| {
+        format!("lettura del pacchetto in '{}': {e}", percorso.display())
+    };
+    let mut trovati = Vec::new();
+    let mut da_visitare = vec![cartella.to_path_buf()];
+    while let Some(attuale) = da_visitare.pop() {
+        for voce in std::fs::read_dir(&attuale).map_err(|e| errore(&attuale, e))? {
+            let voce = voce.map_err(|e| errore(&attuale, e))?;
+            let percorso = voce.path();
+            // `DirEntry::file_type` non segue i collegamenti simbolici.
+            let tipo = voce.file_type().map_err(|e| errore(&percorso, e))?;
+            if tipo.is_dir() {
+                da_visitare.push(percorso);
+            } else if tipo.is_file() && percorso.extension().is_some_and(|e| e == "typ") {
+                let testo = std::fs::read_to_string(&percorso).map_err(|e| errore(&percorso, e))?;
+                trovati.extend(import_preview_da_sorgente(&testo));
+            }
+        }
+    }
+    Ok(trovati)
 }
 
 // ---------------------------------------------------------------------
@@ -578,11 +670,9 @@ pub fn nuovo_da_template(
         version: versione_valida,
     };
 
-    let radice_pacchetto = crea_system_packages()
-        .obtain(&spec)
-        .map_err(|e| e.to_string())?;
+    let radice_pacchetto = ottieni_con_dipendenze(&crea_system_packages(), &spec)?;
 
-    let testo_manifesto = std::fs::read_to_string(radice_pacchetto.path().join("typst.toml"))
+    let testo_manifesto = std::fs::read_to_string(radice_pacchetto.join("typst.toml"))
         .map_err(|e| format!("'typst.toml' del pacchetto '{nome}' non leggibile: {e}"))?;
     let manifesto: PackageManifest = toml::from_str(&testo_manifesto)
         .map_err(|e| format!("'typst.toml' del pacchetto '{nome}' non valido: {e}"))?;
@@ -601,7 +691,7 @@ pub fn nuovo_da_template(
     })?;
 
     let dir_sorgente = vpath_dir
-        .realize(radice_pacchetto.path())
+        .realize(&radice_pacchetto)
         .map_err(|e| format!("percorso template non valido '{}': {e}", template.path))?;
     if !dir_sorgente.is_dir() {
         return Err(format!(
