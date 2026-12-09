@@ -25,7 +25,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use typst_core::albero::AlberoFile;
-use typst_core::packages::EsitoAggiornamenti;
+use typst_core::packages::{EsitoAggiornamenti, EsitoMancanti};
 use typst_core::{
     EditorWorld, EsitoElenco, Impostazioni, OpzioniPdf, PaginaSvg, Posizione,
     RisultatoCompilazione, RisultatoCompletamento, Snippet, VoceIndice,
@@ -1461,6 +1461,26 @@ async fn installa_pacchetto(nome: String, versione: String) -> Result<(), String
         .map_err(|e| format!("Installazione del pacchetto interrotta: {e}"))?
 }
 
+/// Installa i pacchetti `@preview` del documento che mancano dalla cache, con
+/// le loro dipendenze (gesto esplicito, decisione 2026-12-09).
+///
+/// Stateless come `installa_pacchetto`: niente lock del World durante il
+/// download. Si installano solo gli `#import` con la stringa letterale (PEN-004).
+///
+/// # Parametri (frontend → Rust via `invoke`)
+/// - `sorgente`: testo corrente dell'editor. I file `.typ` inclusi o importati
+///   dal documento non si leggono.
+///
+/// # Errori
+/// `Err(String)` con il nome del pacchetto (nome non valido, pacchetto
+/// inesistente, rete) o se il task viene interrotto.
+#[tauri::command]
+async fn installa_mancanti(sorgente: String) -> Result<EsitoMancanti, String> {
+    tauri::async_runtime::spawn_blocking(move || typst_core::packages::installa_mancanti(&sorgente))
+        .await
+        .map_err(|e| format!("Installazione dei pacchetti interrotta: {e}"))?
+}
+
 /// Pubblica il documento corrente come pacchetto `@local` riutilizzabile (Fase 4).
 ///
 /// Comando volutamente **stateless**: come `installa_pacchetto`, NON riceve né
@@ -1782,6 +1802,7 @@ pub fn run() {
             elenca_pacchetti,
             aggiornamenti_pacchetti,
             installa_pacchetto,
+            installa_mancanti,
             pubblica_local,
             nuovo_da_template,
             converti_md_a_typst,

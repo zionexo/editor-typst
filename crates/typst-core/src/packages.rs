@@ -651,6 +651,68 @@ fn import_preview_in_cartella(cartella: &Path) -> Result<Vec<(String, PackageVer
     Ok(trovati)
 }
 
+/// Esito di [`installa_mancanti`]: pacchetti `@preview/nome:versione` del
+/// documento scaricati ora e quelli che erano già presenti.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct EsitoMancanti {
+    pub installati: Vec<String>,
+    pub gia_presenti: Vec<String>,
+}
+
+/// Installa i pacchetti `@preview` importati da `sorgente` che non sono ancora
+/// nella cache, con le loro dipendenze. Gesto esplicito dell'utente: la
+/// compilazione non scarica (decisione 2026-12-09).
+///
+/// Come [`installa`], svuota la cache `comemo` anche dopo un errore: i
+/// pacchetti ottenuti prima dell'errore sono su disco.
+pub fn installa_mancanti(sorgente: &str) -> Result<EsitoMancanti, String> {
+    let esito = installa_mancanti_con(&crea_system_packages(), sorgente);
+    crate::invalida_cache();
+    esito
+}
+
+/// Cuore testabile di [`installa_mancanti`]: `pacchetti` esplicito.
+///
+/// Solo gli import con la stringa letterale (PEN-004): un import costruito
+/// con un'espressione può portare dati del documento nell'URL e non si
+/// installa mai. Tutti i nomi passano da `valida_nome` prima di qualunque
+/// richiesta. Un pacchetto già presente (cartella dati o cache, lo stesso
+/// ordine di `SystemPackages::obtain`) si salta, dipendenze comprese.
+///
+/// semplificazione: si guarda solo `sorgente`, non i file `.typ` del progetto
+/// che importa o include → seguire gli `#import`/`#include` locali letterali.
+fn installa_mancanti_con(
+    pacchetti: &SystemPackages,
+    sorgente: &str,
+) -> Result<EsitoMancanti, String> {
+    let mut richiesti: Vec<PackageSpec> = Vec::new();
+    for (nome, versione) in import_preview_da_sorgente(sorgente) {
+        let spec = PackageSpec {
+            namespace: "preview".into(),
+            name: nome.as_str().into(),
+            version: versione,
+        };
+        if richiesti.contains(&spec) {
+            continue;
+        }
+        valida_nome(&nome).map_err(|e| format!("pacchetto '{spec}': {e}"))?;
+        richiesti.push(spec);
+    }
+    let mut esito = EsitoMancanti::default();
+    for spec in richiesti {
+        let presente = pacchetti.data().and_then(|d| d.obtain(&spec)).is_some()
+            || pacchetti.cache().and_then(|c| c.obtain(&spec)).is_some();
+        if presente {
+            esito.gia_presenti.push(spec.to_string());
+            continue;
+        }
+        ottieni_con_dipendenze(pacchetti, &spec)
+            .map_err(|e| format!("installazione di '{spec}': {e}"))?;
+        esito.installati.push(spec.to_string());
+    }
+    Ok(esito)
+}
+
 // ---------------------------------------------------------------------
 // 3.3 — "Nuovo da template"
 // ---------------------------------------------------------------------
