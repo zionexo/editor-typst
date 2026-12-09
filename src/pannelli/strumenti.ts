@@ -14,7 +14,8 @@
  */
 
 import type { Pannello } from "../barra-laterale";
-import { campoForm, el, pulsante } from "./dom";
+import { messaggioScheda, type RisultatoMancanti } from "../mancanti-logica";
+import { campoForm, creaErroreScheda, el, pulsante } from "./dom";
 import { creaVistaEquazioni } from "./equazioni-vista";
 import { creaVistaFlusso } from "./flusso-vista";
 import { creaVistaGantt } from "./gantt-vista";
@@ -95,6 +96,8 @@ export interface OpzioniStrumenti {
   selezione: () => { da: number; a: number };
   /** Applica i cambi in una sola transazione e seleziona `selezione` nel testo risultante. */
   sostituisci: (cambi: readonly Cambio[], selezione: { da: number; a: number }) => void;
+  /** Installa i pacchetti `@preview` mancanti di `sorgente` (PEN-004); non rifiuta mai. */
+  installaMancanti: (sorgente: string) => Promise<RisultatoMancanti>;
   /** Chiede conferma all'utente (finestra di dialogo). */
   conferma: (messaggio: string) => Promise<boolean>;
   onAvviso: (messaggio: string) => void;
@@ -151,10 +154,40 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
 
   const modelloScelto = (): ModelloInfo | undefined => modelli.find((m) => m.id === scelto);
 
+  // PEN-004: la compilazione non scarica. Dopo un inserimento delle schede che aggiungono un
+  // `#import "@preview/…"` (Equazioni, Grafici, Gantt, Diagramma di flusso) si installano i
+  // pacchetti mancanti del documento. Il testo resta inserito anche se l'installazione fallisce.
+  // L'esito va in un paragrafo del pannello (E8), fuori dalle viste: le viste svuotano il loro
+  // errore a ogni ridisegno, e la risposta arriva dopo. Le chiamate vanno in fila (due clic
+  // rapidi non scaricano due volte) e conta solo la risposta all'ultimo inserimento.
+  const esitoInstallazione = creaErroreScheda();
+  let filaInstallazioni: Promise<void> = Promise.resolve();
+  let ultimaInstallazione = 0;
+  const sostituisciEInstalla: OpzioniStrumenti["sostituisci"] = (cambi, selezione) => {
+    opz.sostituisci(cambi, selezione);
+    const mia = ++ultimaInstallazione;
+    const sorgente = opz.testoEditor();
+    filaInstallazioni = filaInstallazioni
+      .then(() => opz.installaMancanti(sorgente))
+      .then((r) => {
+        if (mia !== ultimaInstallazione) {
+          return;
+        }
+        const messaggio = messaggioScheda(r);
+        if (messaggio === null) {
+          esitoInstallazione.nascondi();
+        } else {
+          esitoInstallazione.mostra(messaggio);
+          opz.onAvviso(messaggio);
+        }
+      })
+      .catch((e: unknown) => opz.onErrore(e));
+  };
+
   const equazioniVista = creaVistaEquazioni({
     testoEditor: opz.testoEditor,
     selezione: opz.selezione,
-    sostituisci: opz.sostituisci,
+    sostituisci: sostituisciEInstalla,
     onAvviso: opz.onAvviso,
     indietro: () => indietro("Strumenti", "lista"),
     ridisegna: () => disegna(),
@@ -163,7 +196,7 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
   const ganttVista = creaVistaGantt({
     testoEditor: opz.testoEditor,
     selezione: opz.selezione,
-    sostituisci: opz.sostituisci,
+    sostituisci: sostituisciEInstalla,
     onAvviso: opz.onAvviso,
     conferma: opz.conferma,
     indietro: () => indietro("Strumenti", "lista"),
@@ -173,7 +206,7 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
   const flussoVista = creaVistaFlusso({
     testoEditor: opz.testoEditor,
     selezione: opz.selezione,
-    sostituisci: opz.sostituisci,
+    sostituisci: sostituisciEInstalla,
     onAvviso: opz.onAvviso,
     conferma: opz.conferma,
     indietro: () => indietro("Strumenti", "lista"),
@@ -183,7 +216,7 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
   const graficiVista = creaVistaGrafici({
     testoEditor: opz.testoEditor,
     selezione: opz.selezione,
-    sostituisci: opz.sostituisci,
+    sostituisci: sostituisciEInstalla,
     onAvviso: opz.onAvviso,
     indietro: () => indietro("Strumenti", "lista"),
     ridisegna: () => disegna(),
@@ -218,6 +251,7 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
 
   function vai(v: Vista): void {
     vista = v;
+    esitoInstallazione.nascondi();
     disegna();
   }
 
@@ -694,6 +728,9 @@ export function creaPannelloStrumenti(opz: OpzioniStrumenti): PannelloStrumenti 
                     : vista === "flusso"
                       ? flussoVista.elementi()
                       : vistaSalva();
+    if (vista === "equazioni" || vista === "grafici" || vista === "gantt" || vista === "flusso") {
+      parti.push(esitoInstallazione.el);
+    }
     radice.replaceChildren(...parti);
     if (chiave !== null) {
       const nuovo = radice.querySelector<HTMLElement>(chiave);

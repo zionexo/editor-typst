@@ -82,6 +82,7 @@ import { creaPalette, type Palette } from "./palette";
 import { creaGestorePacchetti, ID_PANNELLO_PACCHETTI, type GestorePacchetti } from "./pacchetti";
 import { creaBarraLaterale, type BarraLaterale } from "./barra-laterale";
 import { creaPannelloStrumenti, type PannelloStrumenti, type RisultatoModello } from "./pannelli/strumenti";
+import { installaMancanti, messaggioPalette, type RisultatoMancanti } from "./mancanti-logica";
 import type { ModelloInfo } from "./pannelli/strumenti-logica";
 import { generaFigura, IMMAGINE_MAX_BYTE, nomeImmagineIncollata } from "./pannelli/inserisci-logica";
 import { creaPannelloIndice, type PannelloIndice } from "./pannelli/indice";
@@ -551,6 +552,7 @@ pannelloStrumenti = creaPannelloStrumenti({
   pagineDocumento: () => pagineUltimaCompilazione,
   selezione: () => editor.selezione(),
   sostituisci: (cambi, selezione) => editor.sostituisciIntervalli(cambi, selezione),
+  installaMancanti: installaMancantiERicompila,
   conferma: (messaggio) => ask(messaggio, { title: "Modelli", kind: "warning" }),
   cartellaDocumento,
   onAvviso: (msg) => {
@@ -1373,6 +1375,35 @@ registro.registra({
   id: "pacchetti.alterna",
   titolo: "Pacchetti Typst Universe: mostra/nascondi",
   esegui: () => barra.alterna(ID_PANNELLO_PACCHETTI),
+});
+/**
+ * Installa i pacchetti mancanti del documento e ricompila (come «Installa e importa»): dopo PEN-004
+ * la compilazione non scarica, e l'anteprima resterebbe sull'errore fino al tasto successivo.
+ * `sorgente` vale `null` per un documento Markdown: nessuna chiamata, nessuna compilazione.
+ */
+async function installaMancantiERicompila(sorgente: string | null): Promise<RisultatoMancanti> {
+  const r = await installaMancanti(sorgente);
+  if (!("markdown" in r)) {
+    compilaOra();
+  }
+  return r;
+}
+/** Vero mentre il comando «Installa i pacchetti mancanti» lavora (niente doppio avvio). */
+let installazioneMancantiInCorso = false;
+registro.registra({
+  id: "pacchetti.installaMancanti",
+  titolo: "Installa i pacchetti mancanti del documento",
+  abilitato: () => !installazioneMancantiInCorso,
+  esegui: async () => {
+    installazioneMancantiInCorso = true;
+    mostraAvviso("Installazione dei pacchetti mancanti…");
+    try {
+      const r = await installaMancantiERicompila(tipoDocumento === "typst" ? editor.testo() : null);
+      mostraAvviso(messaggioPalette(r));
+    } finally {
+      installazioneMancantiInCorso = false;
+    }
+  },
 });
 registro.registra({
   id: "pacchetti.aggiornamenti",

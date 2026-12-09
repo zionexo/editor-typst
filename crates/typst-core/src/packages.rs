@@ -677,7 +677,9 @@ pub fn installa_mancanti(sorgente: &str) -> Result<EsitoMancanti, String> {
 /// con un'espressione può portare dati del documento nell'URL e non si
 /// installa mai. Tutti i nomi passano da `valida_nome` prima di qualunque
 /// richiesta. Un pacchetto già presente (cartella dati o cache, lo stesso
-/// ordine di `SystemPackages::obtain`) si salta, dipendenze comprese.
+/// ordine di `SystemPackages::obtain`) non si scarica di nuovo, ma passa
+/// comunque da `ottieni_con_dipendenze`: un pacchetto scaricato in passato
+/// dalla compilazione può non avere le sue dipendenze, che si scaricano ora.
 ///
 /// semplificazione: si guarda solo `sorgente`, non i file `.typ` del progetto
 /// che importa o include → seguire gli `#import`/`#include` locali letterali.
@@ -702,13 +704,13 @@ fn installa_mancanti_con(
     for spec in richiesti {
         let presente = pacchetti.data().and_then(|d| d.obtain(&spec)).is_some()
             || pacchetti.cache().and_then(|c| c.obtain(&spec)).is_some();
-        if presente {
-            esito.gia_presenti.push(spec.to_string());
-            continue;
-        }
         ottieni_con_dipendenze(pacchetti, &spec)
             .map_err(|e| format!("installazione di '{spec}': {e}"))?;
-        esito.installati.push(spec.to_string());
+        if presente {
+            esito.gia_presenti.push(spec.to_string());
+        } else {
+            esito.installati.push(spec.to_string());
+        }
     }
     Ok(esito)
 }

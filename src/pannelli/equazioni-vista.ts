@@ -190,7 +190,7 @@ export function creaVistaEquazioni(opz: OpzioniVistaEquazioni): VistaEquazioni {
     fuori.push(campoForm("Struttura", scelta, "str-eq-struttura"), ...campoStruttura(s));
     if (s.pacchetto !== null) {
       fuori.push(
-        el("p", "str-descrizione", `Usa il pacchetto ${s.pacchetto} (si scarica alla prima compilazione; serve la rete).`),
+        el("p", "str-descrizione", `Usa il pacchetto ${s.pacchetto} (si installa quando inserisci la formula; serve internet).`),
       );
     }
     const aggiungi = pulsante("Aggiungi alla formula", "str-secondario", () => aggiungiAllaFormula(s, aggiungi));
