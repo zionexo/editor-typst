@@ -64,9 +64,10 @@ pulldown-cmark = { version = "=0.13.4", default-features = false }
 # già nel Cargo.lock come dipendenza transitiva (0.10.9): nessun crate nuovo.
 sha2 = "=0.10.9"
 # Watcher ricorsivo della cartella osservata (F5-022, D-014/D-016): rinomine, file
-# aperti e albero. Major 8, versione esatta allineata a quella che il feature
-# "watcher" di typst-kit porterebbe (`notify = "8"`); nel Cargo.lock non c'era ancora.
-notify = "=8.2.0"
+# aperti e albero. Versione esatta. Major 9 (S1, 2026-12-09): su Windows la 8.2.x
+# scarta in silenzio gli eventi persi per overflow del buffer di
+# ReadDirectoryChangesW; la 9.0.0 li segnala con un evento `Rescan`.
+notify = "=9.0.0"
 
 [dev-dependencies]
 # Directory temporanee isolate per i test del modulo config: nessun test deve
