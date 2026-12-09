@@ -129,7 +129,7 @@ export function creaVistaGrafici(opz: OpzioniVistaGrafici): VistaGrafici {
     const aggiornaNota = (): void => {
       const m = MOTORI_GRAFICO.find((x) => x.id === o.motore);
       const versioni = (m?.pacchetti ?? []).map((p) => `${p} ${PACCHETTI[p].versione}`).join(" + ");
-      nota.textContent = `${m?.descrizione ?? ""} Pacchetti: ${versioni} (si scaricano alla prima compilazione; serve la rete).`;
+      nota.textContent = `${m?.descrizione ?? ""} Pacchetti: ${versioni} (si installano quando inserisci il grafico; serve la rete).`;
     };
     motore.addEventListener("change", () => {
       o.motore = motore.value as MotoreGrafico;

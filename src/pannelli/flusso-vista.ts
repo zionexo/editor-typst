@@ -300,7 +300,7 @@ export function creaVistaFlusso(opz: OpzioniVistaFlusso): VistaFlusso {
       el(
         "p",
         "str-descrizione",
-        `Usa il pacchetto diagraph ${PACCHETTI.diagraph.versione} di Typst Universe (si scarica la prima volta: serve internet). Il codice inserito è DOT di Graphviz e si può modificare a mano. Il diagramma non compare nelle esportazioni Markdown, HTML e LaTeX.`,
+        `Usa il pacchetto diagraph ${PACCHETTI.diagraph.versione} di Typst Universe (si installa quando inserisci il diagramma; serve internet). Il codice inserito è DOT di Graphviz e si può modificare a mano. Il diagramma non compare nelle esportazioni Markdown, HTML e LaTeX.`,
       ),
     );
     return fuori;

@@ -52,8 +52,9 @@ informazioni → Esegui comunque*. Puoi verificare l'integrità del file confron
 SHA-256 con quello riportato nel file `SHA256SUMS.txt` della release.
 
 I pacchetti di Typst Universe (e quindi alcuni strumenti: Equazioni con physica, mitex ed
-equate; Grafici con lilaq) si scaricano **alla prima compilazione** che li usa: serve la
-connessione a Internet solo quella volta.
+equate; Grafici con lilaq) si installano con un gesto: **Inserisci** nella scheda, il comando
+di palette «Installa i pacchetti mancanti del documento» o il pannello Pacchetti. Serve la
+connessione a Internet solo quella volta. La compilazione non scarica pacchetti.
 
 ## Compilare dai sorgenti
 

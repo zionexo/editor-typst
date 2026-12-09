@@ -149,6 +149,13 @@ pub(crate) fn crea_system_packages() -> typst_kit::packages::SystemPackages {
     typst_kit::packages::SystemPackages::new(packages::DownloaderPacchetti::default())
 }
 
+/// Come [`crea_system_packages`], per la compilazione (`EditorWorld`): stesse
+/// cartelle dati e cache, ma un downloader che non scarica mai (PEN-004,
+/// decisione 2026-12-09). [`crea_system_packages`] resta per i gesti espliciti.
+pub(crate) fn crea_system_packages_senza_rete() -> typst_kit::packages::SystemPackages {
+    typst_kit::packages::SystemPackages::new(packages::DownloaderAssente)
+}
+
 /// Tetto di dimensione del testo di un documento letto dal disco per l'editor
 /// (50 MiB, C7(b)). Un documento Typst o Markdown reale sta sotto pochi MiB; un
 /// file molto più grande farebbe allocare tutta la memoria e passerebbe intero

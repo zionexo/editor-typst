@@ -31,8 +31,9 @@ non serve conoscere la sintassi per ottenere un documento curato.
   `WebView2Loader.dll` devono restare nella stessa cartella.
 - L'eseguibile non è firmato: alla prima esecuzione Windows può mostrare «Windows ha
   protetto il PC». Scegli *Ulteriori informazioni → Esegui comunque*.
-- I **pacchetti** di Typst Universe si scaricano alla prima compilazione che li usa: serve
-  Internet solo quella volta.
+- I **pacchetti** di Typst Universe si installano con un gesto: **Inserisci** in una scheda
+  Strumenti, il comando di palette «Installa i pacchetti mancanti del documento» o il pannello
+  Pacchetti. Serve Internet solo quella volta. La compilazione non scarica pacchetti.
 
 All'avvio trovi un documento di esempio. Modificalo e guarda l'anteprima cambiare.
 
@@ -233,7 +234,7 @@ Per comporre formule senza ricordare la sintassi.
    curati in automatico); *CeTZ* (cetz-plot) per i grafici complessi, perché il codice
    generato è un disegno che puoi ritoccare con annotazioni, frecce, più assi o elementi
    grafici liberi. Con CeTZ le barre di più serie sono affiancate.
-4. **Inserisci nel documento**: i pacchetti scelti si scaricano alla prima compilazione.
+4. **Inserisci nel documento**: Typster installa i pacchetti scelti, se mancano (serve Internet).
 
 Limiti della versione attuale: al massimo 2000 righe e 6 serie; con le barre e più serie,
 Lilaq le sovrappone (meglio linee o punti, oppure la libreria CeTZ). I grafici di una funzione non sono
@@ -300,8 +301,8 @@ nell'editor (altre forme, colori, `rank=same`, riquadri annidati). I testi sono 
 testo normale (`math-mode: "text"`): `x_1` o `Costo #1` non diventano formule. Typster aggiunge
 `#import "@preview/diagraph:0.3.8"` in cima, se non c'è già come modulo (un import con
 `: *` o `as …` non basta, perché il codice usa `diagraph.raw-render`). Limiti: al massimo 80 nodi e
-200 archi dalla scheda; la prima volta Typster scarica il pacchetto da Typst Universe, quindi serve
-internet; il diagramma compare nel PDF, in SVG e in PNG ma **non** nelle esportazioni Markdown,
+200 archi dalla scheda; la prima volta **Inserisci** installa il pacchetto da Typst Universe, quindi
+serve internet; il diagramma compare nel PDF, in SVG e in PNG ma **non** nelle esportazioni Markdown,
 HTML e LaTeX.
 
 ## 7. Esportare
@@ -398,8 +399,9 @@ mano.
 - **L'app non parte o resta bianca**: controlla che `WebView2Loader.dll` sia nella stessa
   cartella di `typster.exe` e che il runtime *WebView2* sia installato.
 - **«Windows ha protetto il PC»**: l'eseguibile non è firmato; vedi il capitolo 1.
-- **Un pacchetto non si carica / errore alla prima compilazione**: i pacchetti si scaricano
-  alla prima volta; verifica la connessione a Internet e riprova con *Compila*.
+- **Un pacchetto non si carica («non è installato»)**: la compilazione non scarica pacchetti.
+  Usa il comando di palette «Installa i pacchetti mancanti del documento» e verifica la
+  connessione a Internet.
 - **«cannot reference heading/equation without numbering»**: un titolo o un'equazione si
   citano solo se numerati; vedi 6.3.
 - **Il salvataggio fallisce (triangolo rosso)**: controlla i permessi della cartella e che il

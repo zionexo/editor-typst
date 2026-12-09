@@ -315,10 +315,10 @@ const MAX_VOCI_ARCHIVIO: usize = 20_000;
 /// Downloader dei pacchetti `@preview` (archivi e indice) con timeout finiti.
 ///
 /// Sostituisce `typst_kit::downloader::SystemDownloader`, il cui agent `ureq`
-/// non ha timeout di lettura né di scrittura: il download avviene dentro
-/// `obtain`, cioè dentro la compilazione e con il lock del `World`, e un
-/// server muto bloccava `compila` (e con lei `completa`, `tooltip`, ...) per
-/// sempre. Stesso TLS di sistema, stesso proxy da ambiente, stesso User-Agent
+/// non ha timeout di lettura né di scrittura: un server muto bloccava il
+/// download per sempre (quando la compilazione scaricava ancora, con lei
+/// `compila`, `completa`, `tooltip`, ...). Oggi lo usano solo i gesti
+/// espliciti (`installa`, `installa_mancanti`, `nuovo_da_template`). Stesso TLS di sistema, stesso proxy da ambiente, stesso User-Agent
 /// e stessa conversione del `404` in `NotFound` del `SystemDownloader`.
 /// In più (PEN-002) `download` ha un tetto sui byte scaricati e controlla
 /// l'archivio prima che typst-kit lo estragga (vedi [`verifica_archivio`]).
@@ -387,8 +387,9 @@ impl Downloader for DownloaderPacchetti {
         // prima di qualunque richiesta. La versione è già tre interi
         // (`PackageVersion`). Mai `ErrorKind::NotFound`: typst-kit
         // scaricherebbe l'indice.
-        // semplificazione: un dato in esadecimale è un nome valido, quindi il
-        // canale si restringe ma non si chiude → download solo dopo consenso.
+        // Un dato in esadecimale resta un nome valido: per questo la
+        // compilazione non scarica (`DownloaderAssente`) e i gesti espliciti
+        // installano solo gli import letterali.
         if let Some(spec) = chiave.downcast_ref::<PackageSpec>() {
             valida_nome(&spec.name).map_err(io::Error::other)?;
         }
@@ -411,6 +412,31 @@ impl Downloader for DownloaderPacchetti {
             verifica_archivio(&dati, self.max_byte_estratti, self.max_voci)?;
         }
         Ok(dati)
+    }
+}
+
+/// Downloader della compilazione: non scarica mai (PEN-004, decisione
+/// 2026-12-09). Un `@preview` assente da cartella dati e cache diventa un
+/// errore che dice come installarlo. Il download parte solo da un gesto
+/// esplicito ([`installa`], [`installa_mancanti`], [`nuovo_da_template`]),
+/// con [`DownloaderPacchetti`] e solo per nomi letterali.
+/// Mai `ErrorKind::NotFound`: typst-kit scaricherebbe l'indice.
+pub(crate) struct DownloaderAssente;
+
+impl Downloader for DownloaderAssente {
+    fn stream(&self, chiave: &dyn Any, _: &str) -> io::Result<(Option<usize>, Box<dyn io::Read>)> {
+        let motivo = match chiave.downcast_ref::<PackageSpec>() {
+            Some(spec) => format!(
+                "il pacchetto {spec} non è installato. Usa «Installa i pacchetti mancanti \
+                 del documento» (palette) o «Inserisci» in una scheda Strumenti."
+            ),
+            None => "la compilazione non scarica dalla rete".to_string(),
+        };
+        Err(io::Error::other(motivo))
+    }
+
+    fn download(&self, chiave: &dyn Any, url: &str) -> io::Result<Vec<u8>> {
+        self.stream(chiave, url).map(|_| Vec::new())
     }
 }
 

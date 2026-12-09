@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
-use typst::diag::{FileError, FileResult, Severity, SourceDiagnostic, Tracepoint};
+use typst::diag::{FileError, FileResult, PackageError, Severity, SourceDiagnostic, Tracepoint};
 use typst::foundations::{Bytes, Datetime, Duration, NativeElement, StyleChain};
 use typst::introspection::{Introspector, PagedPosition};
 use typst::layout::{Abs, Point};
@@ -339,18 +339,23 @@ impl FileLoader for CaricatoreFile {
 
 impl CaricatoreFile {
     /// Legge un file di un pacchetto. **Priorità all'utente**: si prova prima la
-    /// risoluzione standard (`@local` installato, cache, download per
-    /// `@preview`); solo se FALLISCE e il pacchetto è uno di quelli incorporati
-    /// nell'eseguibile (`pacchetti_incorporati`) si serve la copia incorporata.
-    /// Altrimenti si propaga l'errore originale, invariato (compresi i messaggi
-    /// per `@preview`). Per `@local` inesistente `obtain` fallisce subito con
-    /// `NotFound`, senza rete: il download parte solo per il namespace `preview`.
+    /// risoluzione standard (`@local` installato, cartella dati, cache); solo
+    /// se FALLISCE e il pacchetto è uno di quelli incorporati nell'eseguibile
+    /// (`pacchetti_incorporati`) si serve la copia incorporata. Altrimenti si
+    /// propaga l'errore originale. La compilazione non scarica (PEN-004):
+    /// per un `@preview` assente il downloader rifiuta con un testo italiano
+    /// (`DownloaderAssente`), che qui passa da «download fallito» a «pacchetto
+    /// non caricato». Per `@local` inesistente `obtain` fallisce con `NotFound`.
     fn carica_da_pacchetto(&self, spec: &PackageSpec, vpath: &VirtualPath) -> FileResult<Bytes> {
         match self.pacchetti.obtain(spec) {
             Ok(radice) => radice.load(vpath),
             Err(errore) => match pacchetti_incorporati::file(spec, vpath) {
                 Some(esito) => esito,
-                None => Err(errore.into()),
+                None => Err(match errore {
+                    PackageError::NetworkFailed(motivo) => PackageError::Other(motivo),
+                    altro => altro,
+                }
+                .into()),
             },
         }
     }
@@ -437,7 +442,7 @@ impl EditorWorld {
             id_main_typ_progetto: None,
             magazzino: FileStore::new(CaricatoreFile {
                 radice_progetto: None,
-                pacchetti: crate::crea_system_packages(),
+                pacchetti: crate::crea_system_packages_senza_rete(),
                 letti: letti.clone(),
             }),
             letti,
@@ -499,7 +504,7 @@ impl EditorWorld {
         self.letti.svuota();
         self.magazzino = FileStore::new(CaricatoreFile {
             radice_progetto: Some(RadiceProgetto::nuova(canonica)),
-            pacchetti: crate::crea_system_packages(),
+            pacchetti: crate::crea_system_packages_senza_rete(),
             letti: self.letti.clone(),
         });
         self.principale = Source::new(id_principale, contenuto.to_string());
@@ -567,7 +572,7 @@ impl EditorWorld {
         self.letti.svuota();
         self.magazzino = FileStore::new(CaricatoreFile {
             radice_progetto: None,
-            pacchetti: crate::crea_system_packages(),
+            pacchetti: crate::crea_system_packages_senza_rete(),
             letti: self.letti.clone(),
         });
         // Mantiene il testo corrente: cambia solo l'id, non più legato
