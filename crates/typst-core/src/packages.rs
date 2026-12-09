@@ -381,6 +381,17 @@ impl Downloader for DownloaderPacchetti {
     /// restituirli, perché dopo non c'è un altro aggancio.
     fn download(&self, chiave: &dyn Any, url: &str) -> io::Result<Vec<u8>> {
         use std::io::Read as _;
+        // PEN-004: l'argomento di `import` è un'espressione, quindi il nome
+        // del pacchetto (che typst-kit mette nell'URL) può portare dati del
+        // documento. Si scarica solo un nome di Typst Universe (`[a-z0-9-]+`),
+        // prima di qualunque richiesta. La versione è già tre interi
+        // (`PackageVersion`). Mai `ErrorKind::NotFound`: typst-kit
+        // scaricherebbe l'indice.
+        // semplificazione: un dato in esadecimale è un nome valido, quindi il
+        // canale si restringe ma non si chiude → download solo dopo consenso.
+        if let Some(spec) = chiave.downcast_ref::<PackageSpec>() {
+            valida_nome(&spec.name).map_err(io::Error::other)?;
+        }
         let (suggerita, lettore) = self.stream(chiave, url)?;
         // `Content-Length` arriva dalla rete: vale solo fino a un valore piccolo.
         let mut dati = Vec::with_capacity(suggerita.unwrap_or(0).min(CAPACITA_INIZIALE_DOWNLOAD));

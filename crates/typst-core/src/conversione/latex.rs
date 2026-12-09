@@ -572,6 +572,16 @@ impl<'d> Rend<'d> {
     }
 
     fn immagine(&mut self, i: &Immagine, out: &mut String) {
+        // PEN-001: stesso filtro dei link. Con MiKTeX `//host/x` (o `\\host`)
+        // diventa un percorso UNC e Windows apre una connessione SMB verso
+        // `host`. Il controllo va sul percorso grezzo, prima delle sostituzioni.
+        if url_sicuro(&i.percorso).is_none() {
+            self.avvisa(format!(
+                "immagine «{}» con schema non consentito: omessa",
+                i.percorso
+            ));
+            return;
+        }
         self.req.grafica = true;
         let mut percorso = String::new();
         let mut sostituito = false;
