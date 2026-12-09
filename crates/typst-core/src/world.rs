@@ -357,7 +357,7 @@ impl CaricatoreFile {
 /// `comemo`. Implementa `typst::World` e `typst_ide::IdeWorld`.
 pub struct EditorWorld {
     libreria: LazyHash<Library>,
-    /// Font (embedded + sistema + progetto), costruiti **al primo uso** e non
+    /// Font (progetto + embedded + sistema), costruiti **al primo uso** e non
     /// nel costruttore (F5-007): vedi [`FontPrecaricabili`].
     font: Arc<FontPrecaricabili>,
     /// Testo e albero sintattico del file **in editing**, tenuti in memoria
@@ -1448,19 +1448,22 @@ fn font_base() -> &'static [Arc<VoceFontBase>] {
     })
 }
 
-/// Costruisce lo store dei font: base condivisa (embedded + sistema) più, se
-/// presente, `radice_progetto/fonts` — best-effort, non fallisce se la cartella
-/// manca. Ordine invariato: embedded, sistema, progetto.
+/// Costruisce lo store dei font: se presente `radice_progetto/fonts`
+/// (best-effort, non fallisce se la cartella manca), poi la base condivisa
+/// (embedded + sistema). Ordine: progetto, embedded, sistema (A6, 2026-12-09):
+/// a pari punteggio `FontBook` sceglie l'indice più basso, quindi un font del
+/// progetto vince su un omonimo con la stessa variante. Limite: un font
+/// variabile vince comunque su uno statico (criterio di `FontBook`).
 fn costruisci_font_store(radice_progetto: Option<&Path>) -> FontStore {
     let mut store = FontStore::new();
-    for voce in font_base() {
-        store.push((FontCondiviso(Arc::clone(voce)), voce.info.clone()));
-    }
     if let Some(radice) = radice_progetto {
         let cartella_font = radice.join("fonts");
         if cartella_font.is_dir() {
             store.extend(fonts::scan(&cartella_font));
         }
+    }
+    for voce in font_base() {
+        store.push((FontCondiviso(Arc::clone(voce)), voce.info.clone()));
     }
     store
 }

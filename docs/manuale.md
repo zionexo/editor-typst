@@ -117,6 +117,10 @@ chiamata nel documento principale, e le note con suggerimenti aiutano a corregge
   dati). Gli `#include`, le immagini e i file di dati si risolvono rispetto alla cartella.
   *Ricarica risorse del progetto* (dalla palette) rilegge i file dopo averli modificati
   fuori dall'app.
+- **Font del progetto**: Typster usa anche i font della cartella `fonts` del progetto o del
+  documento aperto. Un font di questa cartella può avere la stessa famiglia e lo stesso stile di un
+  font di sistema o di Typster. In questo caso Typster usa il font della cartella. Eccezione: un
+  font variabile di sistema vince su un font statico della stessa famiglia nella cartella.
 - **Documenti non fidati**: Typster legge i file sotto la cartella del documento aperto, come il
   compilatore Typst. Un documento può incorporare questi file con `#read`, `#image` o `#pdf.attach`.
   Il PDF o il file esportato può così contenere i tuoi dati. Non aprire documenti Typst di cui non
