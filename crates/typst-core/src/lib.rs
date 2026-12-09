@@ -152,7 +152,8 @@ pub(crate) fn crea_system_packages() -> typst_kit::packages::SystemPackages {
 /// Tetto di dimensione del testo di un documento letto dal disco per l'editor
 /// (50 MiB, C7(b)). Un documento Typst o Markdown reale sta sotto pochi MiB; un
 /// file molto più grande farebbe allocare tutta la memoria e passerebbe intero
-/// per l'IPC, bloccando l'app.
+/// per l'IPC, bloccando l'app. Vale anche per ogni file del progetto letto
+/// dalla compilazione (`#read`, `#image`, `#include`, dati; PEN-003).
 pub const MAX_BYTE_TESTO: u64 = 50 * 1024 * 1024;
 
 /// Legge per intero il testo UTF-8 di un documento destinato all'editor, con
@@ -178,13 +179,29 @@ fn testo_entro_il_tetto(
     dichiarata: u64,
     tetto: u64,
 ) -> std::io::Result<String> {
+    let byte = byte_entro_il_tetto(sorgente, dichiarata, tetto)?;
+    String::from_utf8(byte).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Legge per intero `sorgente` (lunga `dichiarata` byte secondo il file
+/// system) senza mai allocare oltre `tetto` (PEN-003: anche i file che la
+/// compilazione chiede al `World`, come `#read` e `#image`).
+///
+/// # Errori
+/// Gli errori di lettura e `FileTooLarge` se il contenuto supera il tetto,
+/// controllato **prima** di leggere e di nuovo dopo (file cresciuto nel frattempo).
+pub(crate) fn byte_entro_il_tetto(
+    sorgente: impl std::io::Read,
+    dichiarata: u64,
+    tetto: u64,
+) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mib = |n: u64| format!("{:.1}", n as f64 / (1024.0 * 1024.0)).replace('.', ",");
     let troppo_grande = |dimensione: String| {
         std::io::Error::new(
             std::io::ErrorKind::FileTooLarge,
             format!(
-                "file troppo grande per l'editor: {dimensione}, il massimo è {tetto} byte ({} MiB)",
+                "file troppo grande: {dimensione}, il massimo è {tetto} byte ({} MiB)",
                 mib(tetto)
             ),
         )
@@ -204,7 +221,7 @@ fn testo_entro_il_tetto(
             "oltre {tetto} byte (è cresciuto durante la lettura)"
         )));
     }
-    String::from_utf8(byte).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    Ok(byte)
 }
 
 /// Svuota completamente la cache di memoizzazione di `comemo`.

@@ -289,7 +289,14 @@ impl RadiceProgetto {
         if std::fs::metadata(&reale).map_err(mappa_errore)?.is_dir() {
             return Err(FileError::IsDirectory);
         }
-        std::fs::read(&reale).map(Bytes::new).map_err(mappa_errore)
+        // Tetto applicato PRIMA di leggere (PEN-003): un documento non fidato
+        // può chiedere con `#read`/`#image` un file enorme sotto la radice.
+        // La dimensione viene dallo stesso handle che si legge.
+        let file = std::fs::File::open(&reale).map_err(mappa_errore)?;
+        let dichiarata = file.metadata().map_err(mappa_errore)?.len();
+        crate::byte_entro_il_tetto(file, dichiarata, crate::MAX_BYTE_TESTO)
+            .map(Bytes::new)
+            .map_err(mappa_errore)
     }
 }
 
