@@ -45,6 +45,45 @@ export function creaRicordaRecente(
   };
 }
 
+/** Chiamata a un comando del guscio (in produzione `invoke` di Tauri, nei check una finta). */
+export type Invoca = <T>(comando: string, args?: Record<string, unknown>) => Promise<T>;
+
+/**
+ * Attesa massima di `tipi_percorsi` (C7a): un percorso di rete irraggiungibile può bloccare
+ * `metadata` per decine di secondi, e il menu si apre solo dopo la risposta.
+ */
+export const TEMPO_MASSIMO_TIPI_MS = 2000;
+
+/** Promessa che si risolve dopo `ms` millisecondi. */
+function attesa(ms: number): Promise<void> {
+  return new Promise((ok) => setTimeout(ok, ms));
+}
+
+/**
+ * Elenco e tipi delle voci letti dal disco (un'altra finestra può aver cambiato l'elenco).
+ * Senza disco: `locale()`, la copia in memoria, e `tipi: null` (tipo dedotto dall'estensione).
+ * Se i tipi non arrivano entro `TEMPO_MASSIMO_TIPI_MS`, `tipi: null` (C7a). `timer` si inietta nei check.
+ */
+export async function leggiVoci(
+  invoca: Invoca,
+  locale: () => string[],
+  timer: (ms: number) => Promise<void> = attesa,
+): Promise<{ recenti: string[]; tipi: string[] | null }> {
+  let recenti = locale();
+  try {
+    recenti = (await invoca<{ recenti?: string[] }>("leggi_impostazioni")).recenti ?? recenti;
+    // semplificazione: allo scadere il comando del guscio continua in background (thread del pool
+    // bloccato su `metadata`) → per fermarlo, un tempo massimo per percorso nel guscio (`recv_timeout`).
+    const tipi = await Promise.race([
+      invoca<string[]>("tipi_percorsi", { percorsi: recenti }),
+      timer(TEMPO_MASSIMO_TIPI_MS).then(() => null),
+    ]);
+    return { recenti, tipi };
+  } catch {
+    return { recenti, tipi: null };
+  }
+}
+
 /** Ultimo segmento del percorso (nome del file o della cartella). */
 export function nomeVoce(percorso: string): string {
   const parti = percorso.split(/[\\/]/).filter((s) => s !== "");

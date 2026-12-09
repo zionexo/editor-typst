@@ -16,7 +16,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { leggiImpostazioni } from "./impostazioni";
 import { crea } from "./menu-aspetto";
-import { cartellaVoce, eSorgente, nomeVoce } from "./recenti";
+import { cartellaVoce, eSorgente, leggiVoci, nomeVoce } from "./recenti";
 import { focusEsceDalMenu, navigaIndice, type DestinazioneFocus } from "./stile";
 
 /** API del menu. */
@@ -95,17 +95,6 @@ export function creaMenuRecenti(
     (lista[i] ?? pannello).focus();
   }
 
-  /** Elenco e tipi letti dal disco (un'altra finestra può aver cambiato l'elenco). Senza disco: copia in memoria. */
-  async function leggiVoci(): Promise<{ recenti: string[]; tipi: string[] | null }> {
-    let recenti = leggiImpostazioni().recenti;
-    try {
-      recenti = (await invoke<{ recenti?: string[] }>("leggi_impostazioni")).recenti ?? recenti;
-      return { recenti, tipi: await invoke<string[]>("tipi_percorsi", { percorsi: recenti }) };
-    } catch {
-      return { recenti, tipi: null };
-    }
-  }
-
   /** Il menu si apre dopo la lettura dal disco; chiamate ravvicinate non lo aprono due volte. */
   let apertura = false;
 
@@ -116,7 +105,7 @@ export function creaMenuRecenti(
     apertura = true;
     let dati: { recenti: string[]; tipi: string[] | null };
     try {
-      dati = await leggiVoci();
+      dati = await leggiVoci(invoke, () => leggiImpostazioni().recenti);
     } finally {
       apertura = false;
     }

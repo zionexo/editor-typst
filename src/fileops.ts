@@ -518,9 +518,31 @@ export function creaGestoreFile(
       if (!(await proteggiModifiche("sostituire"))) {
         return;
       }
-      const contenuto = await invoke<string>("apri_file", {
-        percorso: percorsoScelto,
-      });
+      let contenuto: string;
+      for (;;) {
+        const testoPrima = editor.testo();
+        contenuto = await invoke<string>("apri_file", {
+          percorso: percorsoScelto,
+        });
+        if (editor.testo() === testoPrima) {
+          break;
+        }
+        // D12(a): l'utente ha scritto durante la lettura. Si chiede come prima di aprire.
+        // `apri_file` ha già agganciato il World al file nuovo: con «Annulla» torna sul
+        // documento corrente; altrimenti si rilegge (un «Salva con nome» sposta il World).
+        if (!(await proteggiModifiche("sostituire"))) {
+          // semplificazione: si riaggancia la cartella del file (un file aperto da una
+          // cartella-progetto perde la radice del progetto) e `apri_file` segna il disco come
+          // già visto (corsa D10) → riaggancio senza `segna_consegnato` nel guscio.
+          if (percorso !== null) {
+            await riagganciaWorld(percorso);
+          } else {
+            await invoke("chiudi_progetto");
+            onRicompila();
+          }
+          return;
+        }
+      }
       // Il tipo va impostato PRIMA di caricare il testo, così l'evidenziazione è
       // già quella giusta quando il contenuto compare.
       impostaTipo(tipoDaPercorso(percorsoScelto));
@@ -784,6 +806,10 @@ export function creaGestoreFile(
       if (serveRiaggancio(esito, percorso, destinazione, prima)) {
         await riagganciaWorld(destinazione);
         notifica();
+      }
+      // D12(c): il file salvato con nome entra nei documenti recenti.
+      if (esito === "scritto") {
+        ricordaRecente(destinazione);
       }
       return esito;
     } catch (e) {
