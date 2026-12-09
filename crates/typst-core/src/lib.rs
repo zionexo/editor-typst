@@ -100,15 +100,30 @@ pub fn riga_crash(ora: chrono::DateTime<chrono::Utc>, posizione: &str, messaggio
 /// `windows` un panic altrimenti non lascia traccia): **best effort**, ogni
 /// errore di I/O è ignorato e non va mai in panic.
 pub fn registra_crash(posizione: &str, messaggio: &str) {
-    use std::io::Write;
     let Some(base) = dirs::config_dir() else {
         return;
     };
-    let cartella = base.join(NOME_CARTELLA_DATI);
-    if std::fs::create_dir_all(&cartella).is_err() {
+    registra_crash_in(
+        &base.join(NOME_CARTELLA_DATI),
+        chrono::Utc::now(),
+        posizione,
+        messaggio,
+    );
+}
+
+/// Implementazione testabile di [`registra_crash`]: cartella e ora espliciti,
+/// così i test non scrivono nel `crash.log` vero dell'utente.
+fn registra_crash_in(
+    cartella: &std::path::Path,
+    ora: chrono::DateTime<chrono::Utc>,
+    posizione: &str,
+    messaggio: &str,
+) {
+    use std::io::Write;
+    if std::fs::create_dir_all(cartella).is_err() {
         return;
     }
-    let riga = riga_crash(chrono::Utc::now(), posizione, messaggio);
+    let riga = riga_crash(ora, posizione, messaggio);
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

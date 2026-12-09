@@ -170,12 +170,33 @@ pub fn registra_dopo_salvataggio(percorso: &Path, contenuto: &str, automatico: b
         return;
     };
     let impostazioni = crate::config::carica_impostazioni();
+    registra_dopo_salvataggio_in(
+        &cronologia,
+        &impostazioni,
+        percorso,
+        contenuto,
+        automatico,
+        ora_utc(),
+    );
+}
+
+/// Implementazione testabile di [`registra_dopo_salvataggio`]: cronologia,
+/// impostazioni e ora espliciti, così i test non toccano la cronologia e le
+/// impostazioni vere dell'utente.
+fn registra_dopo_salvataggio_in(
+    cronologia: &Cronologia,
+    impostazioni: &crate::config::Impostazioni,
+    percorso: &Path,
+    contenuto: &str,
+    automatico: bool,
+    ora: NaiveDateTime,
+) {
     let intervallo = automatico
         .then(|| std::time::Duration::from_secs(u64::from(impostazioni.cronologia_intervallo_s)));
     if let Err(e) = cronologia.registra(
         percorso,
         contenuto,
-        ora_utc(),
+        ora,
         impostazioni.cronologia_max_versioni as usize,
         intervallo,
     ) {
