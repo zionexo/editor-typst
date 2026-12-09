@@ -305,10 +305,13 @@ impl Osservatore {
     /// Imposta il contenuto noto di `percorso` (apertura, salvataggio, ripristino)
     /// azzerando lo stato transitorio; annulla i ricontrolli pendenti.
     pub fn imposta_noto(&mut self, percorso: &Path, noto: Option<Impronta>) {
-        let voce = self
-            .voci
-            .entry(percorso_normalizzato(percorso))
-            .or_default();
+        self.imposta_noto_chiave(percorso_normalizzato(percorso), noto);
+    }
+
+    /// Come [`Osservatore::imposta_noto`] con la chiave ([`percorso_normalizzato`])
+    /// già calcolata dal chiamante fuori dal lock (S3, cambio di documento).
+    pub(crate) fn imposta_noto_chiave(&mut self, chiave: String, noto: Option<Impronta>) {
+        let voce = self.voci.entry(chiave).or_default();
         voce.prev = noto;
         voce.base = noto;
         if noto.is_some() {
@@ -324,8 +327,13 @@ impl Osservatore {
     /// e **non si è riusciti a leggere** all'aggancio: la base resta da stabilire
     /// (vedi [`Osservatore::adotta_base_incerta`]).
     pub fn imposta_noto_illeggibile(&mut self, percorso: &Path) {
-        self.imposta_noto(percorso, None);
-        if let Some(voce) = self.voci.get_mut(&percorso_normalizzato(percorso)) {
+        self.imposta_noto_illeggibile_chiave(percorso_normalizzato(percorso));
+    }
+
+    /// Come [`Osservatore::imposta_noto_illeggibile`] con la chiave già calcolata.
+    pub(crate) fn imposta_noto_illeggibile_chiave(&mut self, chiave: String) {
+        self.imposta_noto_chiave(chiave.clone(), None);
+        if let Some(voce) = self.voci.get_mut(&chiave) {
             voce.base_incerta = true;
         }
     }
@@ -351,10 +359,12 @@ impl Osservatore {
     /// Imposta solo la base vista dall'editor (l'utente ha riconosciuto lo stato
     /// del disco, o ne ha letto il contenuto), senza toccare la macchina a stati.
     pub fn imposta_base(&mut self, percorso: &Path, base: Option<Impronta>) {
-        self.voci
-            .entry(percorso_normalizzato(percorso))
-            .or_default()
-            .base = base;
+        self.imposta_base_chiave(percorso_normalizzato(percorso), base);
+    }
+
+    /// Come [`Osservatore::imposta_base`] con la chiave già calcolata.
+    pub(crate) fn imposta_base_chiave(&mut self, chiave: String, base: Option<Impronta>) {
+        self.voci.entry(chiave).or_default().base = base;
     }
 
     /// Contenuto su disco che l'editor ha visto l'ultima volta (`None` = assente

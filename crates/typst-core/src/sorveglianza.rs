@@ -414,12 +414,12 @@ pub fn imposta_documento_con_forma(
         _ => true,
     };
     if cambiato {
-        // semplificazione: `dimentica` risolve il VECCHIO documento sotto il lock
-        // (se stava su un'unità di rete caduta, aprire un altro file attende) →
-        // per evitarlo serve una chiave già calcolata nell'API di `Osservatore`.
-        if let Some(vecchio) = stato.doc.take() {
-            stato.osservatore.dimentica(&vecchio);
-        }
+        // S3: l'Osservatore si ricrea, al posto di `dimentica(&vecchio)` che
+        // risolveva il VECCHIO documento sotto il lock (unità di rete caduta →
+        // aprire un altro file attendeva). Contiene solo voci del documento aperto
+        // (ogni `imposta_noto`/`imposta_base` è sul documento): nessun altro file
+        // perde il suo stato. La voce del nuovo usa la forma già calcolata.
+        stato.osservatore = Osservatore::nuovo();
         // Contenuto consegnato all'editor per QUESTO file (consumato comunque).
         let consegnato = match stato.consegnato.take() {
             Some((p, i))
@@ -431,7 +431,9 @@ pub fn imposta_documento_con_forma(
             }
             _ => None,
         };
-        if let Some((nuovo, _)) = &doc {
+        if let Some((nuovo, forma)) = &doc {
+            // La chiave dell'Osservatore è `percorso_normalizzato(nuovo)`, cioè
+            // `forma`: nessuna risoluzione sotto il lock (S3).
             match leggi(nuovo) {
                 Lettura::Contenuto(i) => {
                     // `prev` = disco (coerente col watcher: nessun evento spurio);
@@ -439,22 +441,30 @@ pub fn imposta_documento_con_forma(
                     // già oltre il consegnato (scrittura esterna prima
                     // dell'aggancio) il salvataggio è un Conflitto, non una
                     // sovrascrittura silenziosa. Per i file normali coincidono.
-                    stato.osservatore.imposta_noto(nuovo, Some(i));
+                    stato
+                        .osservatore
+                        .imposta_noto_chiave(forma.clone(), Some(i));
                     if let Some(c) = consegnato.filter(|c| *c != i) {
-                        stato.osservatore.imposta_base(nuovo, Some(c));
+                        stato
+                            .osservatore
+                            .imposta_base_chiave(forma.clone(), Some(c));
                     }
                 }
-                Lettura::Assente => stato.osservatore.imposta_noto(nuovo, None),
+                Lettura::Assente => stato.osservatore.imposta_noto_chiave(forma.clone(), None),
                 // Lock breve (antivirus, sync) subito dopo l'apertura. Con il
                 // contenuto consegnato la base è quella vera: una versione diversa
                 // letta dopo è un Conflitto reale (nessuna sovrascrittura silenziosa
                 // di una scrittura esterna non ancora elaborata dal watcher).
                 Lettura::Illeggibile if consegnato.is_some() => {
-                    stato.osservatore.imposta_noto(nuovo, consegnato);
+                    stato
+                        .osservatore
+                        .imposta_noto_chiave(forma.clone(), consegnato);
                 }
                 // Senza: la base è "da stabilire". Il primo contenuto leggibile la
                 // adotta (`scrivi_proprio`), senza un Conflitto spurio.
-                Lettura::Illeggibile => stato.osservatore.imposta_noto_illeggibile(nuovo),
+                Lettura::Illeggibile => stato
+                    .osservatore
+                    .imposta_noto_illeggibile_chiave(forma.clone()),
             }
         }
         stato.imposta_doc(doc);
