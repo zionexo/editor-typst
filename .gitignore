@@ -40,3 +40,7 @@ Thumbs.db
 /packaging/
 /tools/
 *.check.ts
+
+# === Rapporti di sicurezza e test di sicurezza (solo locali, non pubblicati) ===
+/docs/security/
+/tests/
